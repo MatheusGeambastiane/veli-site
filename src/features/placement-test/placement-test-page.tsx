@@ -216,6 +216,7 @@ export function PlacementTestPage() {
   const parsedPhone = parsePhoneNumberFromString(phone, phoneCountry.code);
   const canSubmitContact =
     name.trim().length >= 2 &&
+    email.trim().length > 0 &&
     parsedPhone?.isPossible() === true &&
     parsedPhone.countryCallingCode === phoneCountry.dialCode &&
     marketingConsent;
@@ -421,8 +422,8 @@ export function PlacementTestPage() {
                     <div className="relative"><UserRound className="absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" /><Input id="placement-name" name="name" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Seu nome" className="h-13 rounded-xl bg-background pl-12 text-base" autoFocus /></div>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="placement-email">E-mail (opcional)</Label>
-                    <div className="relative"><Mail aria-hidden="true" className="absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" /><Input id="placement-email" name="email" type="email" inputMode="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="voce@exemplo.com" className="h-13 rounded-xl bg-background pl-12 text-base" /></div>
+                    <Label htmlFor="placement-email">E-mail</Label>
+                    <div className="relative"><Mail aria-hidden="true" className="absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" /><Input id="placement-email" name="email" type="email" inputMode="email" autoComplete="email" maxLength={254} required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="voce@exemplo.com" className="h-13 rounded-xl bg-background pl-12 text-base" /></div>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="placement-phone">WhatsApp</Label>
