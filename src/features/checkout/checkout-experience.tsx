@@ -605,27 +605,27 @@ function isFailedStatus(status: HotsitePaymentStatusResponse | null) {
   );
 }
 
-function SubscriptionRedirect({ pix, contractUrl, autoRedirect, createCheckout }: {
+function SubscriptionRedirect({ pix, contractUrl, autoRedirect, createCheckout, children }: {
   pix: boolean;
   contractUrl?: string | null;
   autoRedirect: boolean;
   createCheckout: () => Promise<string>;
+  children?: ReactNode;
 }) {
   const [seconds, setSeconds] = useState(5);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
-  const inFlight = useRef(false);
+  const checkoutPromise = useRef<Promise<string> | null>(null);
 
   async function openPayment() {
-    if (inFlight.current) return;
-    inFlight.current = true;
     setOpening(true);
     setError("");
     try {
-      const url = await createCheckout();
+      checkoutPromise.current ??= createCheckout();
+      const url = await checkoutPromise.current;
       window.location.assign(url);
     } catch (cause) {
-      inFlight.current = false;
+      checkoutPromise.current = null;
       setOpening(false);
       setError(getApiErrorMessage(cause));
     }
@@ -653,10 +653,23 @@ function SubscriptionRedirect({ pix, contractUrl, autoRedirect, createCheckout }
         <span className="text-[1.3em]">{autoRedirect ? "Você será redirecionado para o pagamento" : "Aguardando confirmação do pagamento"}</span>
         {autoRedirect && !error && !opening && <span className="ml-2 tabular-nums">{seconds}s</span>}
       </p>
-      <Button type="button" className="[zoom:1.2]" disabled={opening} onClick={openPayment}>
+      {children}
+      <Button type="button" className="[zoom:1.2]" onClick={openPayment}>
         {pix ? <PixIcon /> : <CreditCard aria-hidden="true" className="size-5" />}
-        Seguir para pagamento
+        Seguir para o pagamento
       </Button>
+      {autoRedirect && seconds === 0 && (
+        <a
+          href="#"
+          className="block text-sm text-primary underline underline-offset-2"
+          onClick={(event) => {
+            event.preventDefault();
+            void openPayment();
+          }}
+        >
+          Se você não foi redirecionado, clique aqui
+        </a>
+      )}
       <p className="text-sm text-muted-foreground">
         Ao prosseguir, você concorda com o {contractUrl
           ? <a className="underline" href={contractUrl} target="_blank" rel="noreferrer">termo de adesão</a>
@@ -1678,40 +1691,6 @@ export function CheckoutExperience({
     } catch (error) {
       setPaymentError(getApiErrorMessage(error));
     } finally {
-      setCardPaymentLoading(false);
-    }
-  };
-
-  const handleStartStripePayment = async () => {
-    if ((!authToken && !hasAuthenticatedSession) || !orderResponse?.order_id) {
-      setPaymentError("Não foi possível identificar a autenticação ou o pedido.");
-      return;
-    }
-    if (!isForeignOutsideBrazil || !stripeIsAvailable) {
-      setPaymentError(
-        "O checkout internacional está disponível somente para clientes estrangeiros que não residem no Brasil."
-      );
-      return;
-    }
-    setCardPaymentLoading(true);
-    setPaymentError(null);
-    try {
-      const response = await checkoutService.startCardPayment(
-        orderResponse.order_id,
-        {
-          accept_contract: true,
-          ...(enrollmentMethod ? { accept_recurring: true } : {}),
-          holder_is_customer: true,
-        gateway_choice: "stripe",
-        },
-        authToken ?? undefined
-      );
-      if (!response.data.checkout_url) {
-        throw new Error("O Stripe não retornou a página segura de pagamento.");
-      }
-      window.location.assign(response.data.checkout_url);
-    } catch (error) {
-      setPaymentError(getApiErrorMessage(error));
       setCardPaymentLoading(false);
     }
   };
@@ -3545,44 +3524,29 @@ export function CheckoutExperience({
                     }}
                   />
                 ) : usesStripeCheckout ? (
-                  <div className="mx-auto max-w-xl rounded-[1.5rem] border border-border bg-white p-6 text-center shadow-sm sm:p-8">
-                    <CreditCard className="mx-auto size-10 text-primary" />
-                    <h2 className="mt-4 font-heading text-2xl font-semibold tracking-[-0.03em] text-foreground">
-                      Pagamento internacional
-                    </h2>
-                    <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
+                  <SubscriptionRedirect
+                    key={orderResponse.order_id}
+                    pix={false}
+                    contractUrl={orderResponse.contract?.contract_file_url}
+                    autoRedirect={!gatewayReturn}
+                    createCheckout={async () => {
+                      const { data } = await checkoutService.startCardPayment(orderResponse.order_id, {
+                        accept_contract: true,
+                        ...(enrollmentMethod ? { accept_recurring: true } : {}),
+                        holder_is_customer: true,
+                        gateway_choice: "stripe",
+                      }, authToken ?? undefined);
+                      if (!data.checkout_url) throw new Error("O Stripe não retornou a página segura de pagamento.");
+                      return data.checkout_url;
+                    }}
+                  >
+                    <p className="text-sm leading-6 text-muted-foreground">
                       Como você informou que não reside no Brasil, seu pagamento será processado com segurança pelo Stripe.
                     </p>
                     {enrollmentMethod ? (
-                      <p className="mt-3 rounded-xl bg-primary/5 p-3 text-sm leading-6">A primeira mensalidade será cobrada agora no cartão. O mesmo cartão autoriza 11 mensalidades de {formatPrice(orderResponse.enrollment_monthly_amount)} a partir de {enrollmentDueDate ? formatLocalDate(enrollmentDueDate) : formatRecurringMonth(enrollmentStartMonth)}.</p>
+                      <p className="rounded-xl bg-primary/5 p-3 text-sm leading-6">A primeira mensalidade será cobrada agora no cartão. O mesmo cartão autoriza 11 mensalidades de {formatPrice(orderResponse.enrollment_monthly_amount)} a partir de {enrollmentDueDate ? formatLocalDate(enrollmentDueDate) : formatRecurringMonth(enrollmentStartMonth)}.</p>
                     ) : null}
-                    {orderResponse.contract?.contract_file_url ? (
-                      <a
-                        href={orderResponse.contract.contract_file_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-3 inline-block text-xs font-semibold text-primary underline underline-offset-4"
-                      >
-                        Ler contrato da matrícula
-                      </a>
-                    ) : null}
-                    <Button
-                      type="button"
-                      className="mt-5 h-11 w-full rounded-full"
-                      disabled={cardPaymentLoading}
-                      onClick={handleStartStripePayment}
-                    >
-                      {cardPaymentLoading ? (
-                        <Loader2 className="mr-2 size-4 animate-spin" />
-                      ) : (
-                        <CreditCard className="mr-2 size-4" />
-                      )}
-                      Continuar para o Stripe
-                    </Button>
-                    {paymentError ? (
-                      <p className="mt-4 text-xs text-destructive">{paymentError}</p>
-                    ) : null}
-                  </div>
+                  </SubscriptionRedirect>
                 ) : (
                   <CreditCardPaymentForm
                     key={selectedBilling.code}

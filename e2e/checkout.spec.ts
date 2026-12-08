@@ -236,12 +236,15 @@ for (const { manual, pix } of [{ manual: false, pix: true }, { manual: true, pix
     await page.clock.install();
     await page.goto('/checkout?order=51');
     await expect(page.getByText(/Você será redirecionado para o pagamento/)).toBeVisible();
-    const next = page.getByRole('button', { name: 'Seguir para pagamento' });
+    const next = page.getByRole('button', { name: 'Seguir para o pagamento' });
+    const fallback = page.getByRole('link', { name: 'Se você não foi redirecionado, clique aqui' });
     await expect(next).toBeEnabled();
+    await expect(fallback).toHaveCount(0);
     await expect(page.getByText('Ao prosseguir, você concorda com o termo de adesão.')).toBeVisible();
     await expect(page.getByRole('checkbox')).toHaveCount(0);
     await page.clock.runFor(4000);
     await expect(page.getByText('1s', { exact: true })).toBeVisible();
+    await expect(fallback).toHaveCount(0);
     expect(attempts).toBe(0);
     if (manual) await next.click();
     else await page.clock.runFor(1000);
@@ -253,6 +256,79 @@ for (const { manual, pix } of [{ manual: false, pix: true }, { manual: true, pix
     expect(attempts).toBe(1);
   });
 }
+
+test('Após cinco segundos, botão e link continuam disponíveis enquanto o checkout é criado', async ({ page }) => {
+  const order = {
+    order_id: 52, payment_type: 'pix', payment_mode: 'one_time', amount_due: '100.00',
+    enrollment_billing_method: 'pix', enrollment_card_reuse: false, enrollment_gateway: 'abacatepay',
+    enrollment_monthly_amount: '100.00', automatic_pix: true,
+  };
+  let releaseCheckout!: () => void;
+  const checkoutReady = new Promise<void>(resolve => { releaseCheckout = resolve; });
+  let attempts = 0;
+  await page.route('**/api/auth/session', route => route.fulfill({ json: { authenticated: true } }));
+  await page.route('**/api/backend/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/orders/52/')) return route.fulfill({ json: order });
+    if (path.endsWith('/payment-status/')) return route.fulfill({ json: { ...order, is_paid: false, payment_status: 'pending' } });
+    if (path.endsWith('/start-payment/')) {
+      attempts++;
+      await checkoutReady;
+      return route.fulfill({ json: { checkout_url: 'https://gateway.example.test/pix' } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.route('https://gateway.example.test/pix', route => route.fulfill({ body: 'Pagamento' }));
+  await page.clock.install();
+  await page.goto('/checkout?order=52');
+  const button = page.getByRole('button', { name: 'Seguir para o pagamento' });
+  const fallback = page.getByRole('link', { name: 'Se você não foi redirecionado, clique aqui' });
+  await expect(fallback).toHaveCount(0);
+  await page.clock.runFor(5000);
+  await expect(fallback).toBeVisible();
+  await expect(button).toBeEnabled();
+  await fallback.click();
+  await button.click();
+  expect(attempts).toBe(1);
+  releaseCheckout();
+  await expect(page).toHaveURL('https://gateway.example.test/pix');
+});
+
+test('Stripe mostra o link após cinco segundos e redireciona para o checkout', async ({ page }) => {
+  const order = { order_id: 53, payment_type: 'credit', payment_mode: 'one_time', amount_due: '1200.00' };
+  let releaseCheckout!: () => void;
+  const checkoutReady = new Promise<void>(resolve => { releaseCheckout = resolve; });
+  let attempts = 0;
+  await page.route('**/api/auth/session', route => route.fulfill({ json: { authenticated: true } }));
+  await page.route('**/api/backend/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/orders/53/')) return route.fulfill({ json: order });
+    if (path.endsWith('/payment-status/')) return route.fulfill({ json: { ...order, is_paid: false, payment_status: 'pending' } });
+    if (path.endsWith('/payments/config/')) return route.fulfill({ json: { gateway: 'stripe', checkout_mode: 'hosted' } });
+    if (path.endsWith('/users/me/')) return route.fulfill({ json: { is_foreign_without_cpf: true, is_brazil_resident: false } });
+    if (path.endsWith('/start-payment/')) {
+      expect(route.request().postDataJSON()).toMatchObject({ gateway_choice: 'stripe', accept_contract: true });
+      attempts++;
+      await checkoutReady;
+      return route.fulfill({ json: { checkout_url: 'https://gateway.example.test/stripe' } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.route('https://gateway.example.test/stripe', route => route.fulfill({ body: 'Stripe' }));
+  await page.clock.install();
+  await page.goto('/checkout?order=53');
+  await expect(page.getByText(/processado com segurança pelo Stripe/)).toBeVisible();
+  const button = page.getByRole('button', { name: 'Seguir para o pagamento' });
+  const fallback = page.getByRole('link', { name: 'Se você não foi redirecionado, clique aqui' });
+  await expect(button).toBeEnabled();
+  await expect(fallback).toHaveCount(0);
+  await page.clock.runFor(5000);
+  await expect(fallback).toBeVisible();
+  await expect(button).toBeEnabled();
+  releaseCheckout();
+  await expect(page).toHaveURL('https://gateway.example.test/stripe');
+  expect(attempts).toBe(1);
+});
 
 for (const method of ['credit', 'pix']) {
   test(`Mensalidade no ${method} aguarda o gateway e retoma pelo link validado`, async ({ page }) => {
@@ -282,7 +358,7 @@ for (const method of ['credit', 'pix']) {
     await expect(page.locator('#card-number')).toHaveCount(0);
     await expect(page.getByText('Revise antes de gerar o PIX')).toHaveCount(0);
     releaseConfig();
-    await page.getByRole('button', { name: 'Seguir para pagamento' }).click();
+    await page.getByRole('button', { name: 'Seguir para o pagamento' }).click();
     await expect(page).toHaveURL('https://gateway.example.test/valido');
   });
 }
