@@ -362,3 +362,139 @@ for (const method of ['credit', 'pix']) {
     await expect(page).toHaveURL('https://gateway.example.test/valido');
   });
 }
+
+async function openRegistrationAddress(page: Page, paymentMethod: 'credit' | 'pix' = 'credit') {
+  await catalog(page);
+  await offerCard(page).click();
+  if (paymentMethod === 'pix') await page.getByRole('button', { name: /^Pix / }).click();
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: 'Sou novo por aqui' }).click();
+  await page.locator('#checkout-register-firstName').fill('Maria');
+  await page.locator('#checkout-register-lastName').fill('Silva');
+  await page.locator('#checkout-register-cpf').fill('52998224725');
+  await page.locator('#checkout-register-phone').fill('71999999999');
+  await page.locator('#checkout-register-email').fill('maria@example.test');
+  await page.locator('#checkout-register-password').fill('SenhaForte123!');
+  await page.locator('#checkout-register-confirmPassword').fill('SenhaForte123!');
+  await page.getByRole('button', { name: 'Continuar para o endereço' }).click();
+  await expect(page.getByText('Agora, seu endereço')).toBeVisible();
+}
+
+test('endereço brasileiro exige CEP e seletor pesquisa países com paginação', async ({ page }) => {
+  await openRegistrationAddress(page);
+  const postalCode = page.locator('#checkout-register-zipCode');
+  await expect(page.getByText('CEP / Código Postal')).toBeVisible();
+  await expect(postalCode).toHaveAttribute('required', '');
+  await page.getByRole('combobox', { name: 'País do endereço' }).click();
+  const countries = page.getByRole('listbox', { name: 'Países' }).getByRole('option');
+  await expect(countries).toHaveCount(20);
+  await page.getByRole('button', { name: 'Carregar mais países' }).click();
+  await expect(countries).toHaveCount(40);
+  await page.getByRole('searchbox', { name: 'Buscar país' }).fill('brasil');
+  await page.getByRole('option', { name: 'Brasil' }).click();
+  await expect(postalCode).toHaveAttribute('required', '');
+});
+
+test('endereço fora do Brasil aceita código postal vazio', async ({ page }) => {
+  await openRegistrationAddress(page);
+  await page.getByRole('combobox', { name: 'País do endereço' }).click();
+  await page.getByRole('searchbox', { name: 'Buscar país' }).fill('fran');
+  await page.getByRole('searchbox', { name: 'Buscar país' }).press('Enter');
+  await expect(page.getByRole('combobox', { name: 'País do endereço' })).toContainText('França');
+  const postalCode = page.locator('#checkout-register-zipCode');
+  await expect(postalCode).not.toHaveAttribute('required', '');
+  await expect(postalCode).toHaveAttribute('placeholder', 'Código postal (opcional)');
+  await page.locator('#checkout-register-address').fill('Rue de Rivoli');
+  await page.locator('#checkout-register-addressNumber').fill('12');
+  await page.locator('#checkout-register-province').fill('Centre');
+  await page.locator('#checkout-register-city').fill('Paris');
+  await page.locator('#checkout-register-state').fill('Île-de-France');
+  const form = page.locator('form').filter({ hasText: 'Agora, seu endereço' });
+  expect(await form.evaluate((element: HTMLFormElement) => element.checkValidity())).toBe(true);
+});
+
+test('cadastro brasileiro residente segue até o AbacatePay', async ({ page }) => {
+  await openRegistrationAddress(page, 'pix');
+  let createdUser: Record<string, unknown> | undefined;
+  let createdOrder: Record<string, unknown> | undefined;
+  const selectedGateways: string[] = [];
+  const order = {
+    order_id: 84, payment_type: 'pix', payment_mode: 'one_time', amount_due: '1140.00',
+    enrollment_billing_method: 'pix', enrollment_gateway: '', automatic_pix: true,
+  };
+  await page.route('**/api/backend/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/hotsite/users/') && route.request().method() === 'POST') {
+      createdUser = route.request().postDataJSON();
+      return route.fulfill({ json: { id: 84 } });
+    }
+    if (path.endsWith('/hotsite/orders/') && route.request().method() === 'POST') {
+      createdOrder = route.request().postDataJSON();
+      return route.fulfill({ json: order });
+    }
+    if (path.endsWith('/payments/config/')) return route.fulfill({ json: { gateway: 'abacatepay', checkout_mode: 'hosted' } });
+    if (path.endsWith('/users/me/')) return route.fulfill({ json: { country: 'Brasil', is_brazil_resident: true, is_foreign_without_cpf: false } });
+    if (path.endsWith('/payment-status/')) return route.fulfill({ json: { ...order, is_paid: false, payment_status: 'pending' } });
+    if (path.endsWith('/start-payment/')) {
+      selectedGateways.push(route.request().postDataJSON().gateway_choice);
+      return route.fulfill({ json: { checkout_url: 'https://gateway.example.test/abacatepay' } });
+    }
+    return route.fulfill({ status: 500, json: { detail: `Unexpected test request: ${path}` } });
+  });
+  await page.route('https://viacep.com.br/ws/**', route => route.fulfill({ json: {
+    cep: '40140-130', logradouro: 'Rua Teste', bairro: 'Barra', localidade: 'Salvador', uf: 'BA',
+  } }));
+  await page.route('https://gateway.example.test/abacatepay', route => route.fulfill({ body: 'AbacatePay' }));
+  await page.locator('#checkout-register-zipCode').fill('40140130');
+  await page.locator('#checkout-register-address').fill('Rua Teste');
+  await page.locator('#checkout-register-addressNumber').fill('12');
+  await page.locator('#checkout-register-province').fill('Barra');
+  await page.locator('#checkout-register-city').fill('Salvador');
+  await page.locator('#checkout-register-state').selectOption('BA');
+  await page.getByRole('button', { name: 'Criar conta e ir ao pagamento' }).click();
+  await expect(page.getByRole('button', { name: 'Seguir para o pagamento' })).toBeVisible();
+  await page.getByRole('button', { name: 'Seguir para o pagamento' }).click();
+  await expect(page).toHaveURL('https://gateway.example.test/abacatepay');
+  expect(createdUser).toMatchObject({
+    cpf: '52998224725', country: 'Brasil', is_brazil_resident: true,
+    is_foreign_without_cpf: false, zip_code: '40140130', city: 'Salvador', state: 'BA',
+  });
+  expect(createdOrder).toMatchObject({ billing_option_code: 'UPFRONT_PIX' });
+  expect(selectedGateways).toEqual(['abacatepay']);
+});
+
+for (const scenario of [
+  { name: 'Brasil, CPF e residente', country: 'Brasil', noCpf: false, resident: true, gateway: 'abacatepay' },
+  { name: 'Brasil, sem CPF e residente', country: 'Brasil', noCpf: true, resident: true, gateway: 'abacatepay' },
+  { name: 'Brasil, sem CPF e não residente', country: 'Brasil', noCpf: true, resident: false, gateway: 'stripe' },
+  { name: 'França, CPF e residente', country: 'França', noCpf: false, resident: true, gateway: 'stripe' },
+  { name: 'França, sem CPF e não residente', country: 'França', noCpf: true, resident: false, gateway: 'stripe' },
+]) {
+  test(`checkout encaminha ${scenario.name} para ${scenario.gateway}`, async ({ page }) => {
+    const order = {
+      order_id: 71, payment_type: 'pix', payment_mode: 'one_time', amount_due: '100.00',
+      enrollment_billing_method: 'pix', enrollment_gateway: '', automatic_pix: true,
+    };
+    const selectedGateways: string[] = [];
+    await page.route('**/api/auth/session', route => route.fulfill({ json: { authenticated: true } }));
+    await page.route('**/api/backend/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/orders/71/')) return route.fulfill({ json: order });
+      if (path.endsWith('/payment-status/')) return route.fulfill({ json: { ...order, is_paid: false, payment_status: 'pending' } });
+      if (path.endsWith('/payments/config/')) return route.fulfill({ json: { gateway: scenario.gateway, checkout_mode: 'hosted' } });
+      if (path.endsWith('/users/me/')) return route.fulfill({ json: {
+        country: scenario.country, is_foreign_without_cpf: scenario.noCpf, is_brazil_resident: scenario.resident,
+      } });
+      if (path.endsWith('/start-payment/')) {
+        selectedGateways.push(route.request().postDataJSON().gateway_choice);
+        return route.fulfill({ json: { checkout_url: `https://gateway.example.test/${scenario.gateway}` } });
+      }
+      return route.fulfill({ json: {} });
+    });
+    await page.route(`https://gateway.example.test/${scenario.gateway}`, route => route.fulfill({ body: scenario.gateway }));
+    await page.goto('/checkout?order=71');
+    await page.getByRole('button', { name: 'Seguir para o pagamento' }).click();
+    await expect(page).toHaveURL(`https://gateway.example.test/${scenario.gateway}`);
+    expect(selectedGateways).toEqual([scenario.gateway]);
+  });
+}

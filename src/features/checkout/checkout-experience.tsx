@@ -45,6 +45,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CreditCardPaymentForm } from "@/features/checkout/credit-card-payment-form";
+import { CountrySelect, isBrazilCountry } from "@/features/checkout/country-select";
 import { CompactSwitch } from "@/features/checkout/compact-switch";
 import { getDefaultBillingOption, getPixSavings, isCreditCardOption } from "@/features/checkout/billing-options";
 import { GoogleSignInButton } from "@/features/checkout/google-sign-in-button";
@@ -881,27 +882,28 @@ export function CheckoutExperience({
   const enrollmentDueDate = paymentStatus?.enrollment_first_due_date || orderResponse?.enrollment_first_due_date;
   const enrollmentStartMonth = paymentStatus?.enrollment_start_month || orderResponse?.enrollment_start_month;
   const isForeignOutsideBrazil = Boolean(
-    paymentCustomer?.is_foreign_without_cpf &&
-      paymentCustomer.is_brazil_resident === false
+    paymentCustomer && (paymentCustomer.country
+      ? !isBrazilCountry(paymentCustomer.country)
+      : paymentCustomer.is_foreign_without_cpf && paymentCustomer.is_brazil_resident === false)
   );
   const stripeIsAvailable = Boolean(
     paymentConfig?.gateway === "stripe" ||
       paymentConfig?.gateways?.some((gateway) => gateway.gateway === "stripe")
   );
-  const usesStripeCheckout = isForeignOutsideBrazil && stripeIsAvailable;
+  const usesStripeCheckout = stripeIsAvailable && (isForeignOutsideBrazil || paymentConfig?.gateway === "stripe");
   const automaticPix = paymentStatus?.automatic_pix ?? orderResponse?.automatic_pix ?? false;
   const directMonthly = !enrollmentMethod && (selectedBilling?.type === "recurring" || orderResponse?.payment_mode === "monthly");
   const monthlyGateway = enrollmentGateway || paymentConfig?.gateway;
   const waitingForMonthlyGateway = directMonthly && !automaticPix && !paymentConfig &&
     (!monthlyGateway || (monthlyGateway === "abacatepay" && !isSelectedCreditCard && !paymentStatus?.latest_charge));
-  const usesAbacateSubscription = automaticPix || (monthlyGateway === "abacatepay" && (
+  const usesAbacateSubscription = !usesStripeCheckout && (automaticPix || (monthlyGateway === "abacatepay" && (
     paymentConfig?.checkout_mode === "hosted" || paymentStatus?.immediate_subscription ||
     (isSelectedCreditCard && (directMonthly || (enrollmentMethod === "credit_card" &&
-      (paymentStatus?.enrollment_card_reuse ?? orderResponse?.enrollment_card_reuse) === false)))
+      (paymentStatus?.enrollment_card_reuse ?? orderResponse?.enrollment_card_reuse) === false))))
   ));
   const [configRetry, setConfigRetry] = useState(0);
   useEffect(() => {
-    if (step !== "payment" || !orderResponse?.order_id || usesAbacateSubscription) return;
+    if (step !== "payment" || !orderResponse?.order_id) return;
     let cancelled = false;
 
     void Promise.all([
@@ -921,7 +923,7 @@ export function CheckoutExperience({
     return () => {
       cancelled = true;
     };
-  }, [authToken, usesAbacateSubscription, orderResponse?.order_id, step, configRetry]);
+  }, [authToken, orderResponse?.order_id, step, configRetry]);
   const activeBillingOptions = useMemo(
     () => offerDetail?.billing_options.filter((option) => option.is_active) ?? [],
     [offerDetail]
@@ -1769,7 +1771,7 @@ export function CheckoutExperience({
         registerForm.isBrazilResident &&
         !registerForm.passport.trim()) ||
       registerForm.phone.replace(/\D/g, "").length <
-        (registerForm.foreignWithoutCpf && !registerForm.isBrazilResident ? 6 : 10)
+        (!isBrazilCountry(registerForm.country) ? 6 : 10)
     ) {
       setFormError("Preencha seus dados pessoais para continuar.");
       return;
@@ -1810,6 +1812,11 @@ export function CheckoutExperience({
       return;
     }
 
+    if (!registerForm.country.trim()) {
+      setFormError("Selecione o país do endereço.");
+      return;
+    }
+
     setAuthLoading(true);
 
     try {
@@ -1828,11 +1835,11 @@ export function CheckoutExperience({
         email: registerForm.email,
         password: registerForm.password,
         phone:
-          registerForm.foreignWithoutCpf && !registerForm.isBrazilResident
+          !isBrazilCountry(registerForm.country)
             ? registerForm.phone.trim()
             : registerForm.phone.replace(/\D/g, ""),
         zip_code:
-          registerForm.foreignWithoutCpf && !registerForm.isBrazilResident
+          !isBrazilCountry(registerForm.country)
             ? registerForm.zipCode.trim()
             : registerForm.zipCode.replace(/\D/g, ""),
         city: registerForm.city,
@@ -1923,6 +1930,7 @@ export function CheckoutExperience({
   };
 
   const handleCepBlur = async () => {
+    if (!isBrazilCountry(registerForm.country)) return;
     const cep = registerForm.zipCode.replace(/\D/g, "");
 
     if (cep.length !== 8) {
@@ -3003,18 +3011,18 @@ export function CheckoutExperience({
                         inputMode="tel"
                         autoComplete="tel"
                         maxLength={
-                          registerForm.foreignWithoutCpf && !registerForm.isBrazilResident
+                          !isBrazilCountry(registerForm.country)
                             ? 32
                             : 15
                         }
                         pattern={
-                          registerForm.foreignWithoutCpf && !registerForm.isBrazilResident
+                          !isBrazilCountry(registerForm.country)
                             ? undefined
                             : "\\(\\d{2}\\) \\d{4,5}-\\d{4}"
                         }
                         title="Digite o telefone com código de área"
                         placeholder={
-                          registerForm.foreignWithoutCpf && !registerForm.isBrazilResident
+                          !isBrazilCountry(registerForm.country)
                             ? "+33 1 23 45 67 89"
                             : "(00) 00000-0000"
                         }
@@ -3023,7 +3031,7 @@ export function CheckoutExperience({
                           setRegisterForm((current) => ({
                             ...current,
                             phone:
-                              current.foreignWithoutCpf && !current.isBrazilResident
+                              !isBrazilCountry(current.country)
                                 ? event.target.value
                                 : formatPhone(event.target.value),
                           }))
@@ -3241,10 +3249,24 @@ export function CheckoutExperience({
                   ) : (
                     <>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field htmlFor="checkout-register-zipCode" label="CEP">
+                    <div className="sm:col-span-2">
+                      <Field htmlFor="checkout-register-country" label="País do endereço">
+                        <CountrySelect id="checkout-register-country" placement="bottom" value={registerForm.country}
+                          onChange={(country) => setRegisterForm((current) => ({
+                            ...current, country, isBrazilResident: isBrazilCountry(country),
+                            state: isBrazilCountry(country) ? current.state || "SP" : "",
+                            zipCode: isBrazilCountry(country) ? current.zipCode : "",
+                          }))} />
+                        <p className="text-xs text-muted-foreground">Busque pelo nome ou código do país e selecione na lista.</p>
+                      </Field>
+                    </div>
+                    <Field htmlFor="checkout-register-zipCode" label="CEP / Código Postal">
                       <div className="relative">
                         <Input id="checkout-register-zipCode"
-                          required
+                          required={isBrazilCountry(registerForm.country)}
+                          autoComplete="postal-code"
+                          inputMode={isBrazilCountry(registerForm.country) ? "numeric" : "text"}
+                          placeholder={isBrazilCountry(registerForm.country) ? "00000-000" : "Código postal (opcional)"}
                           value={registerForm.zipCode}
                           onBlur={handleCepBlur}
                           onChange={(event) =>
@@ -3313,7 +3335,7 @@ export function CheckoutExperience({
                       />
                     </Field>
                     <Field htmlFor="checkout-register-state" label="Estado">
-                      {registerForm.foreignWithoutCpf && !registerForm.isBrazilResident ? (
+                      {!isBrazilCountry(registerForm.country) ? (
                         <Input id="checkout-register-state"
                           required
                           value={registerForm.state}
@@ -3342,19 +3364,6 @@ export function CheckoutExperience({
                           ))}
                         </select>
                       )}
-                    </Field>
-                    <Field htmlFor="checkout-register-country" label="País">
-                      <Input id="checkout-register-country"
-                        required
-                        value={registerForm.country}
-                        onChange={(event) =>
-                          setRegisterForm((current) => ({
-                            ...current,
-                            country: event.target.value,
-                          }))
-                        }
-                        className="h-11"
-                      />
                     </Field>
                   </div>
                   <div className="flex flex-col-reverse gap-3 sm:flex-row">
@@ -3501,7 +3510,7 @@ export function CheckoutExperience({
                     Tentar novamente
                   </Button>
                 </div>
-              ) : waitingForMonthlyGateway && !usesAbacateSubscription ? (
+              ) : !paymentConfig || (waitingForMonthlyGateway && !usesAbacateSubscription) ? (
                 paymentError ? <CheckoutError message={paymentError} onRetry={() => {
                   setPaymentError(null);
                   setConfigRetry((value) => value + 1);

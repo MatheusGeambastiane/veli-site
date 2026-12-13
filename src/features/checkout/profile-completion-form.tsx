@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { checkoutService } from "@/features/checkout/services/checkout-service";
 import { CompactSwitch } from "@/features/checkout/compact-switch";
+import { CountrySelect, isBrazilCountry } from "@/features/checkout/country-select";
 import type {
   HotsiteAuthenticatedUser,
   UpdateHotsiteUserPayload,
@@ -141,6 +142,7 @@ export function ProfileCompletionForm({
   const [form, setForm] = useState(() => getInitialForm(user));
   const [cepLoading, setCepLoading] = useState(false);
   const [cepError, setCepError] = useState<string | null>(null);
+  const [countryError, setCountryError] = useState(false);
   const [stage, setStage] = useState<"identity" | "address">("identity");
 
   const handleContinue = (event: MouseEvent<HTMLButtonElement>) => {
@@ -154,7 +156,7 @@ export function ProfileCompletionForm({
       (!form.foreignWithoutCpf && form.cpf.replace(/\D/g, "").length !== 11) ||
       (form.foreignWithoutCpf && form.isBrazilResident && !form.passport.trim()) ||
       form.phone.replace(/\D/g, "").length <
-        (form.foreignWithoutCpf && !form.isBrazilResident ? 6 : 10)
+        (!isBrazilCountry(form.country) ? 6 : 10)
     ) {
       return;
     }
@@ -163,10 +165,8 @@ export function ProfileCompletionForm({
   };
 
   const handleCepBlur = async () => {
-    const cep =
-      form.foreignWithoutCpf && !form.isBrazilResident
-        ? form.cep.trim()
-        : form.cep.replace(/\D/g, "");
+    if (!isBrazilCountry(form.country)) return;
+    const cep = form.cep.replace(/\D/g, "");
 
     if (cep.length !== 8) {
       return;
@@ -193,9 +193,10 @@ export function ProfileCompletionForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!form.country.trim()) { setCountryError(true); return; }
     const cpf = form.cpf.replace(/\D/g, "");
     const phone = getLocalPhone(form.phone);
-    const cep = form.cep.replace(/\D/g, "");
+    const cep = isBrazilCountry(form.country) ? form.cep.replace(/\D/g, "") : form.cep.trim();
 
     void onSubmit({
       first_name: form.firstName.trim(),
@@ -208,7 +209,7 @@ export function ProfileCompletionForm({
       is_foreign_without_cpf: form.foreignWithoutCpf,
       is_brazil_resident: form.isBrazilResident,
       phone:
-        form.foreignWithoutCpf && !form.isBrazilResident
+        !isBrazilCountry(form.country)
           ? form.phone.trim()
           : `+55${phone}`,
       cep,
@@ -358,15 +359,15 @@ export function ProfileCompletionForm({
             type="tel"
             inputMode="tel"
             autoComplete="tel"
-            maxLength={form.foreignWithoutCpf && !form.isBrazilResident ? 32 : 15}
+            maxLength={!isBrazilCountry(form.country) ? 32 : 15}
             pattern={
-              form.foreignWithoutCpf && !form.isBrazilResident
+              !isBrazilCountry(form.country)
                 ? undefined
                 : "\\(\\d{2}\\) \\d{4,5}-\\d{4}"
             }
             title="Digite o telefone com código de área"
             placeholder={
-              form.foreignWithoutCpf && !form.isBrazilResident
+              !isBrazilCountry(form.country)
                 ? "+33 1 23 45 67 89"
                 : "(00) 00000-0000"
             }
@@ -375,7 +376,7 @@ export function ProfileCompletionForm({
               setForm((current) => ({
                 ...current,
                 phone:
-                  current.foreignWithoutCpf && !current.isBrazilResident
+                  !isBrazilCountry(current.country)
                     ? event.target.value
                     : formatPhone(event.target.value),
               }))
@@ -393,22 +394,22 @@ export function ProfileCompletionForm({
         </fieldset>
       ) : (
         <fieldset disabled={submitting} className="grid gap-4 sm:grid-cols-2">
-        <Field label="CEP">
+        <Field label="CEP / Código Postal">
           <div className="relative">
             <Input
-              required={!(form.foreignWithoutCpf && !form.isBrazilResident)}
-              inputMode={form.foreignWithoutCpf && !form.isBrazilResident ? "text" : "numeric"}
+              required={isBrazilCountry(form.country)}
+              inputMode={!isBrazilCountry(form.country) ? "text" : "numeric"}
               autoComplete="postal-code"
-              maxLength={form.foreignWithoutCpf && !form.isBrazilResident ? 20 : 9}
-              pattern={form.foreignWithoutCpf && !form.isBrazilResident ? undefined : "\\d{5}-\\d{3}"}
-              placeholder={form.foreignWithoutCpf && !form.isBrazilResident ? "Código postal" : "00000-000"}
+              maxLength={!isBrazilCountry(form.country) ? 20 : 9}
+              pattern={!isBrazilCountry(form.country) ? undefined : "\\d{5}-\\d{3}"}
+              placeholder={!isBrazilCountry(form.country) ? "Código postal (opcional)" : "00000-000"}
               value={form.cep}
               onBlur={handleCepBlur}
               onChange={(event) =>
                 setForm((current) => ({
                   ...current,
                   cep:
-                    current.foreignWithoutCpf && !current.isBrazilResident
+                    !isBrazilCountry(current.country)
                       ? event.target.value
                       : formatCep(event.target.value),
                 }))
@@ -465,7 +466,7 @@ export function ProfileCompletionForm({
           />
         </Field>
         <Field label="Estado / região">
-          {form.foreignWithoutCpf && !form.isBrazilResident ? (
+          {!isBrazilCountry(form.country) ? (
             <Input
               required
               autoComplete="address-level1"
@@ -493,15 +494,16 @@ export function ProfileCompletionForm({
           )}
         </Field>
         <Field label="País">
-          <Input
-            required
-            autoComplete="country-name"
-            value={form.country}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, country: event.target.value }))
-            }
-            className="h-11"
-          />
+          <CountrySelect value={form.country}
+            onChange={(country) => {
+              setCountryError(false);
+              setForm((current) => ({
+                ...current, country, isBrazilResident: isBrazilCountry(country),
+                state: isBrazilCountry(country) ? current.state : "",
+                cep: isBrazilCountry(country) ? current.cep : "",
+              }));
+            }} />
+          {countryError ? <p className="text-xs text-destructive">Selecione o país do endereço.</p> : null}
         </Field>
         </fieldset>
       )}

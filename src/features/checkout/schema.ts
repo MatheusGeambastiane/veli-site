@@ -101,7 +101,7 @@ export const enrollmentSchema = z
       });
     }
 
-    if (values.cep.trim().length < 8) {
+    if (["br", "bra", "brasil", "brazil"].includes(values.country.trim().toLocaleLowerCase("pt-BR")) && values.cep.trim().length < 8) {
       ctx.addIssue({
         code: "custom",
         path: ["cep"],
