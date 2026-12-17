@@ -79,6 +79,7 @@ import type {
   UpdateHotsiteUserPayload,
 } from "@/shared/types";
 import { trackAnalyticsEvent } from "@/shared/analytics/analytics";
+import { getOrderAttribution, trackMetaCheckoutStart } from "@/shared/analytics/meta-pixel";
 
 type CheckoutStep = "language" | "offer" | "selection" | "account" | "payment";
 type ClassChoiceMode = "class" | "period";
@@ -1013,6 +1014,7 @@ export function CheckoutExperience({
 
   useEffect(() => {
     if (mode === "page" || open) {
+      if (!resumeOrderId) trackMetaCheckoutStart();
       trackAnalyticsEvent({
         event_type: "checkout_step_viewed",
         metadata: {
@@ -1022,7 +1024,13 @@ export function CheckoutExperience({
         },
       });
     }
-  }, [mode, open, selectedOfferSummary, step]);
+  }, [mode, open, resumeOrderId, selectedOfferSummary, step]);
+
+  useEffect(() => {
+    if (mode !== "page" && !open || resumeOrderId) return;
+    window.addEventListener("veli:marketing-consent", trackMetaCheckoutStart);
+    return () => window.removeEventListener("veli:marketing-consent", trackMetaCheckoutStart);
+  }, [mode, open, resumeOrderId]);
 
   useEffect(() => {
     if (isPaidStatus(paymentStatus)) {
@@ -1634,7 +1642,7 @@ export function CheckoutExperience({
       throw new Error("Seleção do pedido não encontrada. Volte e escolha a oferta.");
     }
 
-    const order = await checkoutService.createOrder(storedPayload, token);
+    const order = await checkoutService.createOrder({ ...storedPayload, attribution: getOrderAttribution() }, token);
     try {
       clearCheckoutCart();
       window.sessionStorage.removeItem(checkoutSessionKey);

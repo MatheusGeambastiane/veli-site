@@ -230,6 +230,7 @@ export type UpdateHotsiteUserPayload = {
 };
 
 export type HotsiteOrderPayload = {
+  attribution?: Record<string, string | boolean>;
   offer_id: number;
   billing_option_code: string;
   enrollment_recurring_option_code?: string;

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Fraunces, Poppins } from "next/font/google";
 import "./globals.css";
 import { AnalyticsProvider } from "@/shared/analytics/analytics-provider";
+import { MarketingConsent } from "@/shared/analytics/marketing-consent";
 
 const fraunces = Fraunces({
   variable: "--font-fraunces",
@@ -35,6 +36,7 @@ export default function RootLayout({
         className="min-h-full bg-background text-foreground"
       >
         <AnalyticsProvider>{children}</AnalyticsProvider>
+        <MarketingConsent />
       </body>
     </html>
   );

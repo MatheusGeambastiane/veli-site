@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { snapshotForms, trackAnalyticsEvent } from "@/shared/analytics/analytics";
+import { captureAttribution, trackMetaPageView } from "@/shared/analytics/meta-pixel";
 
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -21,6 +22,14 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
     previousPath.current = pathname;
     pageStartedAt.current = now;
     trackAnalyticsEvent({ event_type: "page_view" });
+    captureAttribution();
+    trackMetaPageView(pathname);
+  }, [pathname]);
+
+  useEffect(() => {
+    const onConsent = () => trackMetaPageView(pathname);
+    window.addEventListener("veli:marketing-consent", onConsent);
+    return () => window.removeEventListener("veli:marketing-consent", onConsent);
   }, [pathname]);
 
   useEffect(() => {
