@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { declineMarketing } from './consent';
 
 const course = { id: 1, name: 'Inglês iniciante', description: 'Aulas de inglês', language: { id: 2, name: 'Inglês', lang_icon: '/globe.svg' }, levels: [{ id: 1, level: 'A1' }] };
 const classes = [
@@ -351,10 +352,12 @@ for (const method of ['credit', 'pix']) {
       return route.fulfill({ json: {} });
     });
     await page.route('https://gateway.example.test/valido', route => route.fulfill({ body: 'Pagamento' }));
-    const pending = page.waitForRequest(req => req.url().includes('/payments/config/'));
     await page.goto('/meus-pedidos');
-    await page.getByRole('link', { name: 'Seguir para o pagamento' }).click();
-    await pending;
+    await declineMarketing(page);
+    await Promise.all([
+      page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/payments/config/')),
+      page.getByRole('link', { name: 'Seguir para o pagamento' }).click(),
+    ]);
     await expect(page.locator('#card-number')).toHaveCount(0);
     await expect(page.getByText('Revise antes de gerar o PIX')).toHaveCount(0);
     releaseConfig();
