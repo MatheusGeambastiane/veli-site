@@ -332,6 +332,9 @@ test('Stripe mostra o link após cinco segundos e redireciona para o checkout', 
 
 for (const method of ['credit', 'pix']) {
   test(`Mensalidade no ${method} aguarda o gateway e retoma pelo link validado`, async ({ page }) => {
+    // Handle the consent banner before it can intercept the mobile payment link.
+    const consent = page.getByRole('dialog', { name: 'Escolha de cookies' });
+    await page.addLocatorHandler(consent, () => consent.getByRole('button', { name: 'Recusar' }).click());
     const order = { order_id: 61, offer_name: 'Plano mensal', created_at: '2026-11-27T10:00:00Z',
       status: 'waiting_payment', checkout_status: 'pending_payment', payment_status: 'pending', payment_type: method, payment_mode: 'monthly', amount_due: '100.00',
       enrollment_checkout_url: 'https://gateway.example.test/expirado' };

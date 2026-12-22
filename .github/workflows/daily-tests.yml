@@ -1,5 +1,7 @@
 name: Daily quality checks
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '15 9 * * *' # 06:15 America/Bahia
   workflow_dispatch:
@@ -10,17 +12,21 @@ defaults:
   run:
     shell: bash
 concurrency:
-  group: daily-tests-${{ github.ref }}
+  group: daily-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: false
 jobs:
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
+      API_URL: http://127.0.0.1:3199
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:3199
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -45,11 +51,13 @@ jobs:
             playwright-report/
           retention-days: 14
   production-smoke:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
