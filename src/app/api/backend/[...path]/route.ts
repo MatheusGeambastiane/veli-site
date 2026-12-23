@@ -94,6 +94,10 @@ function isAuthenticationResponse(path: string, method: string) {
 
 async function forwardRequest(request: NextRequest) {
   const upstreamPath = request.nextUrl.pathname.slice(proxyPrefix.length);
+  if (process.env.NEXT_PUBLIC_VELI_CHECKOUT_PREVIEW === "1") {
+    const { previewResponse } = await import("@/features/checkout/preview");
+    return previewResponse(request, upstreamPath, loginPath);
+  }
   const upstreamUrl = `${getBackendUrl()}${upstreamPath}${request.nextUrl.search}`;
   const headers = new Headers();
   let usesCookieSession = false;

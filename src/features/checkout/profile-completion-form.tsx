@@ -1,5 +1,6 @@
 "use client";
 
+import { focusCpf, validCpf } from "./cpf";
 import { FormEvent, MouseEvent, useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 
@@ -67,7 +68,7 @@ type ProfileCompletionFormProps = {
   error: string | null;
   submitLabel?: string;
   description?: string;
-  onSubmit: (payload: UpdateHotsiteUserPayload) => void | Promise<void>;
+  onSubmit: (payload: UpdateHotsiteUserPayload) => void | Promise<void | "cpf">;
 };
 
 function formatCpf(value: string) {
@@ -145,11 +146,18 @@ export function ProfileCompletionForm({
   const [countryError, setCountryError] = useState(false);
   const [stage, setStage] = useState<"identity" | "address">("identity");
 
+  const [cpfNotice, setCpfNotice] = useState("");
   const handleContinue = (event: MouseEvent<HTMLButtonElement>) => {
     if (!event.currentTarget.form?.reportValidity()) {
       return;
     }
 
+    if (!form.foreignWithoutCpf && !validCpf(form.cpf)) {
+      setCpfNotice("Confira os números do CPF.");
+      focusCpf("profile-cpf");
+      return;
+    }
+    setCpfNotice("");
     if (
       !form.firstName.trim() ||
       !form.lastName.trim() ||
@@ -191,14 +199,15 @@ export function ProfileCompletionForm({
     }
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!form.country.trim()) { setCountryError(true); return; }
     const cpf = form.cpf.replace(/\D/g, "");
     const phone = getLocalPhone(form.phone);
     const cep = isBrazilCountry(form.country) ? form.cep.replace(/\D/g, "") : form.cep.trim();
 
-    void onSubmit({
+    if (stage !== "address") return;
+    const result = await onSubmit({
       first_name: form.firstName.trim(),
       last_name: form.lastName.trim(),
       cpf: form.foreignWithoutCpf ? "" : cpf,
@@ -221,6 +230,11 @@ export function ProfileCompletionForm({
       state: form.state,
       country: form.country.trim(),
     });
+    if (result === "cpf") {
+      setStage("identity");
+      setCpfNotice("Confira o CPF e tente novamente. Seu endereço foi mantido.");
+      focusCpf("profile-cpf");
+    }
   };
 
   return (
@@ -282,7 +296,8 @@ export function ProfileCompletionForm({
         <div className="space-y-2">
           {!form.foreignWithoutCpf ? (
             <Field label="CPF">
-              <Input
+              {cpfNotice && <p role="alert" className="text-sm text-destructive">{cpfNotice}</p>}
+              <Input id="profile-cpf"
                 required
                 inputMode="numeric"
                 maxLength={14}

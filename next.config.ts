@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_VELI_CHECKOUT_PREVIEW: process.env.VERCEL_ENV === "preview" &&
+      process.env.VERCEL_GIT_COMMIT_REF === "feat/checkout-jornada" ? "1" : "0",
+  },
   reactCompiler: true,
   skipTrailingSlashRedirect: true,
   images: {

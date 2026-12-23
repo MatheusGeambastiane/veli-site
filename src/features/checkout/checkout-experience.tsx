@@ -1,5 +1,6 @@
 "use client";
 
+import { cpfError, focusCpf, validCpf } from "./cpf";
 import Image from "next/image";
 import journey from "@/shared/styles/veli-journey.module.css";
 import { getPasswordLoginFailure } from "@/features/auth/password-login-error";
@@ -7,6 +8,7 @@ import { veliFontClassName } from "@/shared/ui/veli-fonts";
 import {
   FormEvent,
   MouseEvent,
+  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -195,6 +197,8 @@ const checkoutJourney = [
   { label: "Seu horário", description: "Turma e valor" },
   { label: "Finalizar", description: "Identificação" },
 ];
+
+const preview = process.env.NEXT_PUBLIC_VELI_CHECKOUT_PREVIEW === "1";
 
 function getJourneyStep(step: CheckoutStep) {
   if (step === "language" || step === "offer") return 0;
@@ -443,6 +447,25 @@ function PixIcon() {
       unoptimized
       className="size-6 object-contain"
     />
+  );
+}
+
+function OfferPrice({ offer }: { offer: HotsiteCheckoutOffer }) {
+  const active = offer.billing_options.filter(option => option.is_active);
+  const upfront = getDefaultBillingOption(active.filter(option => option.type === "one_time"));
+  const monthly = getDefaultBillingOption(active.filter(option => option.type === "recurring"));
+  const parts = upfront && isCreditCardOption(upfront)
+    ? Math.max(1, ...upfront.allowed_installments.filter(n => Number.isInteger(n) && n <= 12)) : 1;
+  return (
+    <div className="shrink-0 space-y-1 rounded-xl bg-muted px-4 py-3 text-sm md:text-right">
+      {upfront && Number(offer.price) > Number(upfront.price) && (
+        <p className="text-xs text-muted-foreground">Valor de tabela · {formatPrice(offer.price)}</p>
+      )}
+      {upfront && <p>Pagamento único no {getBillingLabel(upfront).toLowerCase()} · {formatPrice(upfront.price)}</p>}
+      {upfront && parts > 1 && <p className="font-semibold">Até {parts}x {formatPrice(Number(upfront.price) / parts)} no cartão</p>}
+      {monthly && <p className="font-semibold">Recorrente · {formatPrice(monthly.price)}/mês</p>}
+      {!monthly && !upfront && <p>{formatPrice(offer.price)}</p>}
+    </div>
   );
 }
 
@@ -768,8 +791,8 @@ export function CheckoutExperience({
   const [registerEmailTouched, setRegisterEmailTouched] = useState(false);
   const [confirmPasswordTouched, setConfirmPasswordTouched] = useState(false);
   const [loginForm, setLoginForm] = useState<LoginForm>({
-    email: "",
-    password: "",
+    email: preview ? "teste@example.test" : "",
+    password: preview ? "demonstracao" : "",
   });
   const [registerForm, setRegisterForm] = useState<RegisterForm>({
     firstName: "",
@@ -1011,20 +1034,45 @@ export function CheckoutExperience({
       : "Conclua com PIX";
   }, [googleProfileUser, isSelectedCreditCard, paymentStatus, step, usesStripeCheckout]);
   const currentJourneyStep = getJourneyStep(step);
+  const attempt = useRef({ id: "", sequence: 0 });
+  const completedOrder = useRef<number | null>(null);
+  const continueButton = useRef<HTMLButtonElement>(null);
+  const record = useCallback((stage: string, orderId?: number, view = false) => {
+    const state = attempt.current;
+    if (!state.id) state.id = globalThis.crypto?.randomUUID?.() ?? "";
+    trackAnalyticsEvent({
+      event_type: view ? "checkout_step_viewed" : "checkout_action",
+      metadata: {
+        step: stage, journey_id: state.id, sequence: ++state.sequence,
+        order_id: orderId, offer_id: selectedOfferSummary?.id,
+        offer_name: selectedOfferSummary ? getCourseName(selectedOfferSummary) : undefined,
+      },
+    });
+  }, [selectedOfferSummary]);
 
   useEffect(() => {
     if (mode === "page" || open) {
       if (!resumeOrderId) trackMetaCheckoutStart();
-      trackAnalyticsEvent({
-        event_type: "checkout_step_viewed",
-        metadata: {
-          step,
-          offer_id: selectedOfferSummary?.id,
-          offer_name: selectedOfferSummary ? getCourseName(selectedOfferSummary) : undefined,
-        },
-      });
+      record(step, undefined, true);
     }
-  }, [mode, open, resumeOrderId, selectedOfferSummary, step]);
+  }, [mode, open, resumeOrderId, record, step]);
+
+  const ready = step === "selection" && !offerDetailLoading && !offerDetailError &&
+    Boolean(offerDetail) && canContinueToAccount && !authLoading && (mode === "page" || open);
+  useEffect(() => {
+    if (!ready) return;
+    record("ready");
+    const button = continueButton.current;
+    if (!button || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.intersectionRatio >= 0.75) {
+        record("cta_visible");
+        observer.disconnect();
+      }
+    }, { threshold: 0.75 });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [ready, record]);
 
   useEffect(() => {
     if (mode !== "page" && !open || resumeOrderId) return;
@@ -1033,7 +1081,9 @@ export function CheckoutExperience({
   }, [mode, open, resumeOrderId]);
 
   useEffect(() => {
-    if (isPaidStatus(paymentStatus)) {
+    const orderId = orderResponse?.order_id;
+    if (orderId && isPaidStatus(paymentStatus) && completedOrder.current !== orderId) {
+      completedOrder.current = orderId;
       trackAnalyticsEvent({
         event_type: "checkout_completed",
         metadata: {
@@ -1621,6 +1671,7 @@ export function CheckoutExperience({
     setFormError(null);
     setAuthNotice(null);
     setAuthOrigin("checkout");
+    record("continue");
     setOrderPayload(payload);
     try {
       sessionStorage.setItem(checkoutSessionKey, JSON.stringify(payload));
@@ -1642,7 +1693,11 @@ export function CheckoutExperience({
       throw new Error("Seleção do pedido não encontrada. Volte e escolha a oferta.");
     }
 
-    const order = await checkoutService.createOrder({ ...storedPayload, attribution: getOrderAttribution() }, token);
+    record("authenticated");
+    const order = await checkoutService.createOrder({
+      ...storedPayload, attribution: { ...getOrderAttribution(), journey_id: attempt.current.id },
+    }, token);
+    record("order_created", order.data.order_id);
     try {
       clearCheckoutCart();
       window.sessionStorage.removeItem(checkoutSessionKey);
@@ -1770,6 +1825,11 @@ export function CheckoutExperience({
     setConfirmPasswordTouched(true);
     setFormError(null);
 
+    if (!registerForm.foreignWithoutCpf && !validCpf(registerForm.cpf)) {
+      setFormError("Confira os números do CPF.");
+      focusCpf("checkout-register-cpf");
+      return;
+    }
     if (
       !registerForm.firstName.trim() ||
       !registerForm.lastName.trim() ||
@@ -1809,6 +1869,7 @@ export function CheckoutExperience({
     setFormError(null);
     setRegisterEmailTouched(true);
     setConfirmPasswordTouched(true);
+    if (registerStage !== "address") return;
 
     if (!isValidEmail(registerForm.email)) {
       setFormError("Informe um e-mail válido.");
@@ -1869,6 +1930,10 @@ export function CheckoutExperience({
 
       await createOrderAfterAuth();
     } catch (error) {
+      if (cpfError(error)) {
+        setRegisterStage("identity");
+        focusCpf("checkout-register-cpf");
+      }
       setFormError(getApiErrorMessage(error));
     } finally {
       setAuthLoading(false);
@@ -1931,6 +1996,10 @@ export function CheckoutExperience({
       await createOrderAfterAuth();
       setGoogleProfileUser(null);
     } catch (error) {
+      if (cpfError(error)) {
+        setFormError(getApiErrorMessage(error));
+        return "cpf" as const;
+      }
       setFormError(getApiErrorMessage(error));
     } finally {
       setAuthLoading(false);
@@ -1990,6 +2059,7 @@ export function CheckoutExperience({
     ? activeCouponPreview.installment_amount
     : Number(summaryTotal) / summaryInstallments;
 
+  const cycles = offerDetail?.monthly_contract_cycles;
   const renderSelectionSummary = () => (
     <aside className={`${journey.summary} space-y-5 rounded-2xl border border-[#dce4ee] bg-white p-5 shadow-[0_18px_50px_rgba(23,43,77,0.08)] lg:sticky lg:top-6 lg:self-start`}>
       <div className="border-b border-border pb-5">
@@ -2009,6 +2079,13 @@ export function CheckoutExperience({
             ? `${recurringCouponInstallments ? "" : "Até "}${summaryInstallments}x de ${formatPrice(summaryInstallmentAmount)}`
             : formatPrice(summaryTotal)}
         </p>
+        {selectedBilling?.type === "recurring" && !isEnrollment && !activeCouponPreview && (
+          <p className="mt-2 text-sm">
+            Primeira cobrança na contratação. {cycles
+              ? `${cycles} cobranças mensais · Total de ${formatPrice(Number(selectedBilling.price) * cycles)}`
+              : "O pagamento se repete a cada mês."}
+          </p>
+        )}
         {summaryInstallments > 1 ? (
           <p className="mt-2 text-sm text-muted-foreground">
             Valor total: {formatPrice(summaryTotal)}
@@ -2108,7 +2185,15 @@ export function CheckoutExperience({
         ) : null}
       </div>
 
+      <div className="max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-50 max-lg:border-t max-lg:bg-white max-lg:px-4 max-lg:pt-2 max-lg:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <p className="mb-1 text-center text-xs font-medium lg:hidden" aria-live="polite">
+        {!canContinueToAccount ? "Selecione o horário ou turno e o pagamento" :
+          selectedBilling?.type === "recurring"
+            ? `${formatPrice(summaryInstallmentAmount)} por mês`
+            : `${formatPrice(summaryTotal)} · ${isEnrollment ? "primeira mensalidade" : "pagamento único"}`}
+      </p>
       <Button
+        ref={continueButton}
         type="button"
         className="h-12 w-full rounded-xl shadow-[0_10px_24px_rgba(0,100,224,0.2)]"
         disabled={!canContinueToAccount || authLoading}
@@ -2119,9 +2204,10 @@ export function CheckoutExperience({
         ) : (
           <CreditCard className="size-4" />
         )}
-        Continuar
+        Continuar para identificação
         <ArrowRight className="size-4" />
       </Button>
+      </div>
 
       <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
         <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
@@ -2446,16 +2532,7 @@ export function CheckoutExperience({
                             </div>
                           </div>
 
-                          <div className="shrink-0 rounded-[1.1rem] bg-muted px-4 py-3 md:text-right">
-                            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                              A partir de
-                            </p>
-                            <p className="mt-1 font-heading text-2xl font-semibold text-foreground">
-                              {offer.billing_options.some((option) => option.is_active && isCreditCardOption(option))
-                                ? `12x ${formatPrice(Number(offer.price) / 12)}`
-                                : formatPrice(offer.price)}
-                            </p>
-                          </div>
+                          <OfferPrice offer={offer} />
                         </div>
 
                         <div className="mt-4 text-sm text-muted-foreground">
@@ -2515,7 +2592,7 @@ export function CheckoutExperience({
               ) : null}
 
               {!offerDetailLoading && !offerDetailError && offerDetail ? (
-                <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+                <div className="grid gap-8 pb-32 lg:grid-cols-[minmax(0,1fr)_340px] lg:pb-0">
                   <div className="space-y-9">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
@@ -2572,6 +2649,11 @@ export function CheckoutExperience({
                             ))}
                           </div>
                         ) : null}
+                        {!selectedClassId && (
+                          <p role="status" className="mt-2 text-sm font-semibold text-primary">
+                            Escolha um horário da lista para continuar.
+                          </p>
+                        )}
                         <div
                           className={`grid gap-3 p-1 ${
                             visibleClasses.length > 1
@@ -2754,8 +2836,9 @@ export function CheckoutExperience({
               <div className="flex flex-col gap-3 rounded-[1.3rem] border border-border bg-muted/30 p-4 sm:flex-row">
                 <Button
                   type="button"
-                  variant={authMode === "login" ? "default" : "outline"}
-                  className="h-11 flex-1 rounded-xl"
+                  variant="outline"
+                  aria-pressed={authMode === "login"}
+                  className="min-h-11 flex-1 rounded-xl aria-pressed:border-primary aria-pressed:bg-accent"
                   disabled={authLoading}
                   onClick={() => {
                     setAuthMode("login");
@@ -2770,10 +2853,12 @@ export function CheckoutExperience({
                 </Button>
                 <Button
                   type="button"
-                  variant={authMode === "register" ? "default" : "outline"}
-                  className="h-11 flex-1 rounded-xl"
+                  variant="outline"
+                  aria-pressed={authMode === "register"}
+                  className="min-h-11 flex-1 rounded-xl aria-pressed:border-primary aria-pressed:bg-accent"
                   disabled={authLoading}
                   onClick={() => {
+                    record("register_started");
                     setAuthMode("register");
                     setAuthNotice(null);
                     setRegisterStage("identity");
@@ -2782,7 +2867,7 @@ export function CheckoutExperience({
                   }}
                 >
                   <ShieldCheck className="size-4" />
-                  Sou novo por aqui
+                  Criar minha conta
                 </Button>
               </div>
 
@@ -2798,13 +2883,16 @@ export function CheckoutExperience({
                 </p>
               ) : null}
 
+              {preview && <p className="rounded-lg bg-amber-100 p-3 text-sm text-amber-950">
+                Simulação sem cobrança. Use o login de teste preenchido ou crie um perfil fictício.
+              </p>}
               {authMode === "login" ? (
                 <form
                   onSubmit={handleLogin}
                   className="space-y-5 rounded-[1.4rem] border border-border bg-white p-5 shadow-sm"
                 >
                   <Field htmlFor="checkout-login-email" label="E-mail">
-                    <Input id="checkout-login-email"
+                    <Input id="checkout-login-email" readOnly={preview}
                       type="email"
                       required
                       autoComplete="username"
@@ -2820,7 +2908,7 @@ export function CheckoutExperience({
                   </Field>
                   <Field htmlFor="checkout-login-password" label="Senha">
                     <div className="relative">
-                      <Input id="checkout-login-password"
+                      <Input id="checkout-login-password" readOnly={preview}
                         type={showLoginPassword ? "text" : "password"}
                         required
                         autoComplete="current-password"
@@ -3425,7 +3513,13 @@ export function CheckoutExperience({
             </div>
           ) : null}
 
-          {step === "payment" && !resumeOrderLoading && !resumeOrderError && orderResponse ? (
+          {preview && step === "payment" && orderResponse ? (
+            <div className="space-y-3 text-center">
+              <h2 className="text-2xl font-bold">Simulação concluída</h2>
+              <p>Nenhum pedido, matrícula ou pagamento foi criado.</p>
+              <Button onClick={() => window.location.assign("/checkout")}>Testar novamente</Button>
+            </div>
+          ) : step === "payment" && !resumeOrderLoading && !resumeOrderError && orderResponse ? (
             <div className="mx-auto max-w-4xl space-y-6">
               {isPaidStatus(paymentStatus) ? (
                 <div className="rounded-[1.5rem] border border-[#147b29]/20 bg-[#147b29]/5 p-6 text-center">

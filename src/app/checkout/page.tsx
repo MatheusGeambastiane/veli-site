@@ -28,6 +28,11 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
 
   return (
     <div className={`${styles.theme} ${styles.page} ${veliFontClassName}`}>
+      {process.env.NEXT_PUBLIC_VELI_CHECKOUT_PREVIEW === "1" && (
+        <p className="bg-amber-100 p-3 text-center text-sm font-medium text-amber-950">
+          Homologação · Turmas e valores ilustrativos. Use apenas dados fictícios. Nenhuma cobrança será feita.
+        </p>
+      )}
       <JourneyHeader label="Sua matrícula" secure />
       <main id="conteudo">
         <JourneyBanner />

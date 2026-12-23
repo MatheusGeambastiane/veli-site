@@ -98,6 +98,7 @@ export function GoogleSignInButton({
     });
   }, [scriptReady]);
 
+  if (process.env.NEXT_PUBLIC_VELI_CHECKOUT_PREVIEW === "1") return null;
   if (!googleClientId) {
     return (
       <p className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-sm text-amber-800">

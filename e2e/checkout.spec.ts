@@ -77,7 +77,7 @@ test('P0 idioma → oferta agrupada → cartão → identificação', async ({ p
   await offerCard(page).click();
   await expect(page.getByRole('heading', { name: 'Escolha a turma' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cartão', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: 'Continuar para identificação', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Finalize sua matrícula' })).toBeVisible();
   expect(state.errors).toEqual([]);
 });
@@ -152,9 +152,9 @@ test('P1 filtrar dia remove seleção escondida e permite nova turma', async ({ 
   const classes = page.getByRole('group', { name: 'Turmas disponíveis', exact: true }).getByRole('button').filter({ hasText: 'Professor:' });
   await expect(classes).toHaveCount(1);
   await expect(classes.first()).toContainText('11:00');
-  await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Continuar para identificação', exact: true })).toBeDisabled();
   await classes.first().click();
-  await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Continuar para identificação', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Todos', exact: true }).click();
   await expect(classes).toHaveCount(2);
 });
@@ -163,9 +163,9 @@ test('P1 preferência de período permite prosseguir sem escolher turma', async 
   await catalog(page);
   await offerCard(page).click();
   await page.getByRole('button', { name: 'Não quero esses horários' }).click();
-  await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Continuar para identificação', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: /Manhã/ }).click();
-  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByRole('button', { name: 'Continuar para identificação', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Finalize sua matrícula' })).toBeVisible();
 });
 
@@ -370,8 +370,8 @@ async function openRegistrationAddress(page: Page, paymentMethod: 'credit' | 'pi
   await catalog(page);
   await offerCard(page).click();
   if (paymentMethod === 'pix') await page.getByRole('button', { name: /^Pix / }).click();
-  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
-  await page.getByRole('button', { name: 'Sou novo por aqui' }).click();
+  await page.getByRole('button', { name: 'Continuar para identificação', exact: true }).click();
+  await page.getByRole('button', { name: 'Criar minha conta' }).click();
   await page.locator('#checkout-register-firstName').fill('Maria');
   await page.locator('#checkout-register-lastName').fill('Silva');
   await page.locator('#checkout-register-cpf').fill('52998224725');
@@ -501,3 +501,61 @@ for (const scenario of [
     expect(selectedGateways).toEqual([scenario.gateway]);
   });
 }
+
+test('CTA acessível com cookies abertos, jornada em ordem e retry idempotente', async ({ page, isMobile }) => {
+  const events: { event_id: string; metadata: { journey_id: string; sequence: number; step: string } }[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/analytics/events/')) {
+      const event = request.postDataJSON().events[0];
+      if (event.metadata?.journey_id) events.push(event);
+    }
+  });
+  await catalog(page, { recurring: true });
+  let attempts = 0;
+  await page.route('**/analytics/events/', route => {
+    const event = route.request().postDataJSON().events[0];
+    const fail = event.metadata?.step === 'account' && ++attempts === 1;
+    return route.fulfill({ status: fail ? 503 : 202, json: {} });
+  });
+  await offerCard(page).click();
+  const next = page.getByRole('button', { name: 'Continuar para identificação' });
+  await expect(next).toBeEnabled();
+  await expect(page.getByRole('dialog', { name: 'Escolha de cookies' })).toBeVisible();
+  if (isMobile) {
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => next.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })).toBe(true);
+  }
+  await next.click();
+  await expect(page.getByRole('button', { name: 'Criar minha conta' })).toBeVisible();
+  await expect.poll(() => attempts).toBe(2);
+  const steps = events.filter(e => ['selection','ready','continue','account'].includes(e.metadata.step));
+  expect(steps.map(e => e.metadata.step)).toEqual(['selection','ready','continue','account','account']);
+  expect(steps[3].event_id).toBe(steps[4].event_id);
+  expect(new Set(steps.map(e => e.metadata.journey_id)).size).toBe(1);
+  expect(steps[2].metadata.sequence).toBeLessThan(steps[3].metadata.sequence);
+});
+
+test('CPF rejeitado volta à identificação e mantém o endereço', async ({ page }) => {
+  await openRegistrationAddress(page);
+  await page.route('https://viacep.com.br/**', route => route.fulfill({ json: { erro: true } }));
+  await page.route('**/hotsite/users/', route => route.fulfill({ status: 400, json: { cpf: ['Confira o CPF.'] } }));
+  await page.locator('#checkout-register-zipCode').fill('40140130');
+  await page.locator('#checkout-register-address').fill('Rua Teste');
+  await page.locator('#checkout-register-addressNumber').fill('21');
+  await page.locator('#checkout-register-province').fill('Barra');
+  await page.locator('#checkout-register-city').fill('Salvador');
+  await page.locator('#checkout-register-state').selectOption('BA');
+  await page.getByRole('button', { name: 'Criar conta e ir ao pagamento' }).click();
+  const cpf = page.locator('#checkout-register-cpf');
+  await expect(cpf).toBeFocused();
+  await cpf.fill('11111111111');
+  const next = page.getByRole('button', { name: 'Continuar para o endereço' });
+  await next.click();
+  await expect(page.getByText('Confira os números do CPF.')).toBeVisible();
+  await cpf.fill('52998224725');
+  await next.click();
+  await expect(page.locator('#checkout-register-addressNumber')).toHaveValue('21');
+});

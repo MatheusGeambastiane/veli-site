@@ -10,7 +10,7 @@ declare global {
 }
 
 export function hasMarketingConsent() {
-  return typeof window !== "undefined" && window.localStorage.getItem(consentKey) === "accepted";
+  return process.env.NEXT_PUBLIC_VELI_CHECKOUT_PREVIEW !== "1" && typeof window !== "undefined" && window.localStorage.getItem(consentKey) === "accepted";
 }
 
 export function getMarketingChoice() {
@@ -77,10 +77,10 @@ export function captureAttribution() {
   const saved = JSON.parse(window.sessionStorage.getItem(attributionKey) || "{}") as Record<string, string>;
   const params = new URLSearchParams(window.location.search);
   for (const key of utmKeys) {
-    const value = params.get(key);
+    const value = (params.get(key) || (key === "utm_source" ? params.get("utm_soruce") : null))?.trim();
     if (value) saved[key] = value.slice(0, 255);
   }
-  if (!saved.landing_page) saved.landing_page = window.location.href.slice(0, 512);
+  if (!saved.landing_page) saved.landing_page = (window.location.origin + window.location.pathname).slice(0, 512);
   window.sessionStorage.setItem(attributionKey, JSON.stringify(saved));
 }
 
