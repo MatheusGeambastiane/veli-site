@@ -4,6 +4,7 @@ export type AnalyticsEventType =
   | "offer_viewed"
   | "offer_clicked"
   | "checkout_step_viewed"
+  | "checkout_action"
   | "checkout_completed"
   | "request_failed"
   | "application_error"
@@ -39,7 +40,7 @@ export function getAnalyticsSessionId() {
 
 export function getAnalyticsUtmSource() {
   const params = new URLSearchParams(window.location.search);
-  const current = params.get("utm_source") ?? params.get("utm_soruce");
+  const current = (params.get("utm_source") || params.get("utm_soruce"))?.trim().slice(0, 255);
   if (current) window.sessionStorage.setItem(utmKey, current);
   return current ?? window.sessionStorage.getItem(utmKey) ?? "";
 }
@@ -73,27 +74,39 @@ export function snapshotForms() {
 
 export function trackAnalyticsEvent(input: AnalyticsEventInput, immediate = false) {
   if (typeof window === "undefined") return;
+  try {
+    sendAnalytics(input, immediate);
+  } catch {
+    // Blocked storage or a missing browser API must never interrupt checkout.
+  }
+}
+
+function sendAnalytics(input: AnalyticsEventInput, immediate: boolean) {
   const event = {
     event_id: crypto.randomUUID(),
     event_version: 1,
     source: "site",
     occurred_at: new Date().toISOString(),
     session_id: getAnalyticsSessionId(),
-    path: `${window.location.pathname}${window.location.search}`.slice(0, 512),
+    path: window.location.pathname.slice(0, 512),
     page_title: document.title,
-    referrer: document.referrer,
+    referrer: document.referrer ? new URL(document.referrer).origin : "",
     utm_source: getAnalyticsUtmSource(),
     ...input,
   };
   const body = JSON.stringify({ events: [event] });
-  if (immediate && navigator.sendBeacon) {
-    navigator.sendBeacon(endpoint, new Blob([body], { type: "application/json" }));
-    return;
+  if (immediate && navigator.sendBeacon?.(endpoint, new Blob([body], { type: "application/json" }))) return;
+  // Reuse the same event_id. Never retry a business request or a 4xx rejection.
+  async function deliver(retry: boolean) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true,
+      });
+      if (response.status < 500) return;
+    } catch {
+      // A network error may have happened after ingestion.
+    }
+    if (retry) window.setTimeout(() => void deliver(false), 600);
   }
-  void fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-    keepalive: true,
-  }).catch(() => undefined);
+  void deliver(input.event_type.startsWith("checkout_"));
 }

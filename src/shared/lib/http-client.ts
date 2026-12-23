@@ -88,7 +88,8 @@ class HttpClient {
           http_status: response.status,
           error_message: `API respondeu com status ${response.status}`,
           form_inputs: snapshotForms(),
-          metadata: { response: details },
+          metadata: { category: response.status === 401 || response.status === 403
+            ? "auth" : [400, 422].includes(response.status) ? "validation" : "request" },
         });
       }
 

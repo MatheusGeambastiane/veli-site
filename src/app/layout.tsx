@@ -35,8 +35,8 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-full bg-background text-foreground"
       >
-        <AnalyticsProvider>{children}</AnalyticsProvider>
         <MarketingConsent />
+        <AnalyticsProvider>{children}</AnalyticsProvider>
       </body>
     </html>
   );

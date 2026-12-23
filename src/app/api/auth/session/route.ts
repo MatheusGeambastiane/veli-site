@@ -5,6 +5,9 @@ const accessTokenCookie = "veli_access_token";
 const refreshTokenCookie = "veli_refresh_token";
 
 export async function GET() {
+  if (process.env.NEXT_PUBLIC_VELI_CHECKOUT_PREVIEW === "1") {
+    return Response.json({ authenticated: false });
+  }
   const cookieStore = await cookies();
   const accessToken = cookieStore.get(accessTokenCookie)?.value;
   const headers = { "Cache-Control": "private, no-store" };

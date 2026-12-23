@@ -103,6 +103,7 @@ export type HotsiteOffer = {
   languages: HotsiteLanguage[];
   access_days: number | null;
   access_duration_days: number | null;
+  monthly_contract_cycles?: number;
   grace_period_days: number;
   price: string;
   is_active: boolean;
@@ -140,7 +141,7 @@ export type HotsiteLanguagesResponse = {
 
 export type HotsiteCheckoutOffer = Pick<
   HotsiteOffer,
-  "id" | "name" | "description" | "price" | "access_duration_days" | "student_classes" | "billing_options" | "recurring_start_month" | "stripe_recurring_start_month"
+  "id" | "name" | "description" | "price" | "access_duration_days" | "monthly_contract_cycles" | "student_classes" | "billing_options" | "recurring_start_month" | "stripe_recurring_start_month"
 >;
 
 export type HotsiteCheckoutOffersResponse = {
