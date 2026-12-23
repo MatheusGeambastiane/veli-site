@@ -13,7 +13,7 @@ function offer(language: typeof languages[number]) {
     id: language.id, name: language.name + " iniciante", price: "2364.00",
     access_duration_days: 365, monthly_contract_cycles: 12,
     student_classes: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day, i) => ({
-      id: i + 1, course, days_of_week: [day], time: ["09", "15", "19"][i % 3] + ":00:00",
+      id: i + 1, course, teacher_full_name: "Equipe de demonstração", days_of_week: [day], time: ["09", "15", "19"][i % 3] + ":00:00",
       start_date: "01/02/2027", finish_date: "31/01/2028", is_active: true, is_generic: false,
     })),
     billing_options: [

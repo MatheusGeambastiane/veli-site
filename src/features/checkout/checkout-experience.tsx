@@ -853,6 +853,10 @@ export function CheckoutExperience({
   const [registerStage, setRegisterStage] = useState<"identity" | "address">(
     "identity"
   );
+  const [cpfNotice, setCpfNotice] = useState("");
+  useEffect(() => {
+    if (registerStage === "identity" && cpfNotice && !authLoading) focusCpf("checkout-register-cpf");
+  }, [registerStage, cpfNotice, authLoading]);
   const [languagesReloadKey, setLanguagesReloadKey] = useState(0);
   const [offersReloadKey, setOffersReloadKey] = useState(0);
   const [offerDetailReloadKey, setOfferDetailReloadKey] = useState(0);
@@ -1826,7 +1830,7 @@ export function CheckoutExperience({
     setFormError(null);
 
     if (!registerForm.foreignWithoutCpf && !validCpf(registerForm.cpf)) {
-      setFormError("Confira os números do CPF.");
+      setCpfNotice("Confira os números do CPF.");
       focusCpf("checkout-register-cpf");
       return;
     }
@@ -1860,6 +1864,7 @@ export function CheckoutExperience({
       return;
     }
 
+    setCpfNotice("");
     setRegisterStage("address");
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
   };
@@ -1932,7 +1937,8 @@ export function CheckoutExperience({
     } catch (error) {
       if (cpfError(error)) {
         setRegisterStage("identity");
-        focusCpf("checkout-register-cpf");
+        setCpfNotice(getApiErrorMessage(error));
+        return;
       }
       setFormError(getApiErrorMessage(error));
     } finally {
@@ -1997,8 +2003,7 @@ export function CheckoutExperience({
       setGoogleProfileUser(null);
     } catch (error) {
       if (cpfError(error)) {
-        setFormError(getApiErrorMessage(error));
-        return "cpf" as const;
+        return { cpf: getApiErrorMessage(error) };
       }
       setFormError(getApiErrorMessage(error));
     } finally {
@@ -3024,7 +3029,9 @@ export function CheckoutExperience({
                     <div className="space-y-2">
                       {!registerForm.foreignWithoutCpf ? (
                         <Field htmlFor="checkout-register-cpf" label="CPF">
+                          {cpfNotice && <p role="alert" id="cpf-notice" className="text-sm text-destructive">{cpfNotice}</p>}
                           <Input id="checkout-register-cpf"
+                            aria-describedby={cpfNotice ? "cpf-notice" : undefined}
                             required
                             inputMode="numeric"
                             autoComplete="off"

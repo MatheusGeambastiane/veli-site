@@ -1,7 +1,7 @@
 "use client";
 
 import { focusCpf, validCpf } from "./cpf";
-import { FormEvent, MouseEvent, useState } from "react";
+import { FormEvent, MouseEvent, useEffect, useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -68,7 +68,7 @@ type ProfileCompletionFormProps = {
   error: string | null;
   submitLabel?: string;
   description?: string;
-  onSubmit: (payload: UpdateHotsiteUserPayload) => void | Promise<void | "cpf">;
+  onSubmit: (payload: UpdateHotsiteUserPayload) => void | Promise<void | { cpf: string }>;
 };
 
 function formatCpf(value: string) {
@@ -147,6 +147,9 @@ export function ProfileCompletionForm({
   const [stage, setStage] = useState<"identity" | "address">("identity");
 
   const [cpfNotice, setCpfNotice] = useState("");
+  useEffect(() => {
+    if (stage === "identity" && cpfNotice && !submitting) focusCpf("profile-cpf");
+  }, [stage, cpfNotice, submitting]);
   const handleContinue = (event: MouseEvent<HTMLButtonElement>) => {
     if (!event.currentTarget.form?.reportValidity()) {
       return;
@@ -230,10 +233,9 @@ export function ProfileCompletionForm({
       state: form.state,
       country: form.country.trim(),
     });
-    if (result === "cpf") {
+    if (result?.cpf) {
       setStage("identity");
-      setCpfNotice("Confira o CPF e tente novamente. Seu endereço foi mantido.");
-      focusCpf("profile-cpf");
+      setCpfNotice(result.cpf);
     }
   };
 
