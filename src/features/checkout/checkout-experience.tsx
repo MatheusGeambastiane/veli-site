@@ -1916,7 +1916,7 @@ export function CheckoutExperience({
     }
 
     setRegisterStage("address");
-    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+    if (!landing) window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
   };
 
   const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
@@ -1940,6 +1940,11 @@ export function CheckoutExperience({
       return;
     }
 
+    if (landing && registerForm.foreignWithoutCpf && registerForm.isBrazilResident && !registerForm.passport.trim()) {
+      setRegisterStage("identity");
+      setFormError("Informe o passaporte para residentes no Brasil sem CPF.");
+      return;
+    }
     if (!registerForm.country.trim()) {
       setFormError("Selecione o país do endereço.");
       return;
@@ -3178,7 +3183,7 @@ export function CheckoutExperience({
                               cpf: checked ? "" : current.cpf,
                               passport: "",
                               country: checked ? current.country : "Brasil",
-                              state: checked ? current.state : "SP",
+                              state: checked ? current.state : landing ? "" : "SP",
                             }))
                           }
                         />
@@ -3193,7 +3198,7 @@ export function CheckoutExperience({
                                 isBrazilResident: checked,
                                 passport: checked ? current.passport : "",
                                 zipCode: checked ? current.zipCode : "",
-                                state: checked ? current.state || "SP" : "",
+                                state: checked ? current.state || (landing ? "" : "SP") : "",
                                 country:
                                   !checked && current.country === "Brasil"
                                     ? ""
@@ -3456,8 +3461,8 @@ export function CheckoutExperience({
                         <CountrySelect id="checkout-register-country" placement="bottom" value={registerForm.country}
                           onChange={(country) => setRegisterForm((current) => ({
                             ...current, country, isBrazilResident: isBrazilCountry(country),
-                            state: isBrazilCountry(country) ? current.state || (landing ? "" : "SP") : "",
-                            zipCode: isBrazilCountry(country) ? current.zipCode : "",
+                            state: landing ? (country === current.country ? current.state : "") : isBrazilCountry(country) ? current.state : "",
+                            zipCode: landing ? (country === current.country ? current.zipCode : "") : isBrazilCountry(country) ? current.zipCode : "",
                           }))} />
                         <p className="text-xs text-muted-foreground">Busque pelo nome ou código do país e selecione na lista.</p>
                       </Field>

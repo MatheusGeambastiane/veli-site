@@ -522,7 +522,17 @@ test('matrículas mantém horário e permite endereço manual após erro no CEP'
   await page.getByRole('button', { name: /Voltar para seleção/ }).click();
   await expect(page.getByRole('button', { name: /11:00/ })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: /11:00/ }).click();
+  await page.evaluate(() => {
+    const scroll = window.scrollTo.bind(window);
+    window.scrollTo = ((options: ScrollToOptions) => {
+      if (options?.top === 0) document.body.dataset.returnedToHero = 'yes';
+      scroll(options);
+    }) as typeof window.scrollTo;
+  });
   await fillIdentity(page);
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())));
+  await expect(page.locator('body')).not.toHaveAttribute('data-returned-to-hero', 'yes', {timeout:1000});
+  await expect(page.getByText('Etapa 5 de 6')).toBeInViewport();
   await page.route('https://viacep.com.br/ws/**', (route) => route.fulfill({ status: 503 }));
   const cep = page.locator('#checkout-register-zipCode');
   await expect(cep).not.toHaveAttribute('required', '');

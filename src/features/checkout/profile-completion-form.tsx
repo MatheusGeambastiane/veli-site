@@ -199,6 +199,11 @@ export function ProfileCompletionForm({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (stage !== "address") return;
+    if (optionalCep && form.foreignWithoutCpf && form.isBrazilResident && !form.passport.trim()) {
+      setStage("identity");
+      onStageChange?.("identity");
+      return;
+    }
     if (!form.country.trim()) { setCountryError(true); return; }
     const cpf = form.cpf.replace(/\D/g, "");
     const phone = getLocalPhone(form.phone);
@@ -331,7 +336,7 @@ export function ProfileCompletionForm({
                   cpf: checked ? "" : current.cpf,
                   passport: "",
                   country: checked ? current.country : "Brasil",
-                  state: checked ? current.state : "SP",
+                  state: checked ? current.state : optionalCep ? "" : "SP",
                 }))
               }
             />
@@ -346,7 +351,7 @@ export function ProfileCompletionForm({
                     isBrazilResident: checked,
                     passport: checked ? current.passport : "",
                     cep: checked ? current.cep : "",
-                    state: checked ? current.state || "SP" : "",
+                    state: checked ? current.state || (optionalCep ? "" : "SP") : "",
                     country:
                       !checked && current.country === "Brasil"
                         ? ""
@@ -505,8 +510,8 @@ export function ProfileCompletionForm({
               setCountryError(false);
               setForm((current) => ({
                 ...current, country, isBrazilResident: isBrazilCountry(country),
-                state: isBrazilCountry(country) ? current.state : "",
-                cep: isBrazilCountry(country) ? current.cep : "",
+                state: optionalCep ? (country === current.country ? current.state : "") : isBrazilCountry(country) ? current.state : "",
+                cep: optionalCep ? (country === current.country ? current.cep : "") : isBrazilCountry(country) ? current.cep : "",
               }));
             }} />
           {countryError ? <p className="text-xs text-destructive">Selecione o país do endereço.</p> : null}
