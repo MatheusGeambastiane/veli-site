@@ -2,6 +2,12 @@ export const siteConfig = {
   name: "Veli",
   description: "Escola de idiomas online com foco em conversação e flexibilidade.",
   locale: "pt-BR",
+  contact: {
+    phone: "(71) 98197-9199",
+    phoneHref: "tel:+5571981979199",
+    // O perfil Business está registrado com oito dígitos locais no WhatsApp.
+    whatsappHref: "https://wa.me/557181979199",
+  },
   navigation: [
     { href: "/cursos", label: "Cursos" },
     { href: "/metodologia", label: "Metodologia" },

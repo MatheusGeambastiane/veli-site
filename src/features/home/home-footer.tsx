@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { siteConfig } from "@/shared/config/site";
 import { BrandLogo } from "@/shared/ui/brand-logo";
 
 export function HomeFooter() {
@@ -22,7 +23,10 @@ export function HomeFooter() {
           </nav>
           <div className="v-footer-contact">
             <a href="mailto:contato@escolaveli.com">contato@escolaveli.com</a>
-            <a href="tel:+5571992997191">(71) 99299-7191</a>
+            <a href={siteConfig.contact.phoneHref}>{siteConfig.contact.phone}</a>
+            <a href={siteConfig.contact.whatsappHref} target="_blank" rel="noopener noreferrer">
+              WhatsApp ↗
+            </a>
           </div>
         </div>
         <div className="v-footer-bottom">

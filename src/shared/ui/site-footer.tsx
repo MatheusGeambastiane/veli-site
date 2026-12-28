@@ -27,8 +27,18 @@ export function SiteFooter() {
             <p>CNPJ: 65.261.198/0001-02</p>
             <p>
               Telefone:{" "}
-              <a className="hover:text-foreground" href="tel:+5571992997191">
-                (71) 99299-7191
+              <a className="hover:text-foreground" href={siteConfig.contact.phoneHref}>
+                {siteConfig.contact.phone}
+              </a>
+            </p>
+            <p>
+              <a
+                className="hover:text-foreground"
+                href={siteConfig.contact.whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                WhatsApp ↗
               </a>
             </p>
             <p>
