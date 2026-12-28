@@ -471,7 +471,9 @@ function formatRecurringMonth(value?: string | null) {
     .format(new Date(Date.UTC(year, month - 1, 1)));
 }
 
-function formatLocalDate(value?: string | null) {
+function formatLocalDate(value?: string | null, style: "long" | "short" = "long") {
+  const brazilian = value?.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (brazilian) value = `${brazilian[3]}-${brazilian[2]}-${brazilian[1]}`;
   const match = typeof value === "string"
     ? /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(value)
     : null;
@@ -489,6 +491,7 @@ function formatLocalDate(value?: string | null) {
     return "uma data a confirmar";
   }
 
+  if (style === "short") return `${match[3]}/${match[2]}/${match[1]}`;
   return new Intl.DateTimeFormat("pt-BR", { dateStyle: "long", timeZone: "UTC" })
     .format(date);
 }
@@ -2694,7 +2697,7 @@ export function CheckoutExperience({
                     <button type="button" className={choiceClass} key={c.id} disabled={authLoading}
                       aria-pressed={selectedClassId === c.id} onClick={() => selectSchedule(c.id)}>
                       <span>{formatDays(c.days_of_week)} · {formatTime(c.time)}
-                        <small className="mt-1 block font-normal">{c.course.name} · {c.start_date} — {c.finish_date}</small>
+                        <small className="mt-1 block font-normal">{c.course.name} · {formatLocalDate(c.start_date, "short")} — {formatLocalDate(c.finish_date, "short")}</small>
                         {c.teacher_full_name && <small className="block font-normal">Professor: {c.teacher_full_name}</small>}
                       </span>
                     </button>) : <p role="status">Nenhuma turma disponível. Volte e escolha outra oferta.</p>}
@@ -3735,6 +3738,9 @@ export function CheckoutExperience({
                     createCheckout={async () => {
                       const { data } = await checkoutService.startCardPayment(orderResponse.order_id, {
                         accept_contract: true, accept_recurring: true, holder_is_customer: true, gateway_choice: "abacatepay",
+                        ...(landing && isSelectedCreditCard && selectedBilling.type === "one_time" && !enrollmentMethod
+                          ? { installments: summaryInstallments }
+                          : {}),
                       }, authToken ?? undefined);
                       if (!data.checkout_url) throw new Error("O link de pagamento ainda não está disponível.");
                       return data.checkout_url;

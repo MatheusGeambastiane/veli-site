@@ -6,13 +6,13 @@ const classes = [
   { id: 2, course, days_of_week: ['Sat'], time: '11:00:00', start_date: '01/01/2027', finish_date: '31/12/2027', is_active: true, is_generic: false },
 ];
 const billing = [
-  { id: 1, code: 'UPFRONT_CREDIT_CARD', type: 'one_time', cycle: 'none', billing_method: 'credit_card', price: '1200.00', allowed_installments: [1, 12], is_active: true },
+  { id: 1, code: 'UPFRONT_CREDIT_CARD', type: 'one_time', cycle: 'none', billing_method: 'credit_card', price: '1200.00', allowed_installments: [1, 6, 12], is_active: true },
   { id: 2, code: 'UPFRONT_PIX', type: 'one_time', cycle: 'none', billing_method: 'pix', price: '1140.00', allowed_installments: [1], is_active: true },
 ];
 const offer = { id: 1, name: 'Plano anual teste', price: '1200.00', access_duration_days: 365, student_classes: classes, billing_options: billing };
 const paginated = (results: unknown[]) => ({ count: results.length, next: null, previous: null, results });
 
-async function catalog(page: Page, options: { landing?:boolean; authenticated?:boolean; legacy?: boolean; pixOnly?: boolean; empty?: boolean; failOnce?: boolean; description?: string; recurring?: boolean; recurringStartMonth?: string; monthlyPrice?: string } = {}) {
+async function catalog(page: Page, options: { beforeLanguage?: () => Promise<void>; landing?:boolean; authenticated?:boolean; legacy?: boolean; pixOnly?: boolean; empty?: boolean; failOnce?: boolean; description?: string; recurring?: boolean; recurringStartMonth?: string; monthlyPrice?: string } = {}) {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   let requests = 0;
@@ -61,6 +61,7 @@ async function catalog(page: Page, options: { landing?:boolean; authenticated?:b
     return route.fulfill({ status: 500, json: { detail: `Unexpected test request: ${url.pathname}` } });
   });
   await page.goto(options.landing ? '/matriculas?utm_source=fixture' : '/checkout');
+  await options.beforeLanguage?.();
   await page.getByRole('button', { name: /Inglês/ }).click();
   return { errors, details: () => details };
 }
@@ -564,13 +565,15 @@ const studentProfile = {
   country: 'Brasil',
 };
 
-for (const scenario of ['cartão', 'pix mensal', 'cartão mensal', 'exterior']) {
+for (const scenario of ['cartão', 'cartão 6x', 'pix mensal', 'cartão mensal', 'exterior']) {
   test('matrículas confirma turma, valor e gateway — ' + scenario, async ({ page }) => {
     const foreign = scenario === 'exterior';
     const pix = scenario === 'pix mensal';
     const monthly = scenario.endsWith('mensal');
     const gateway = foreign ? 'stripe' : 'abacatepay';
+    const installments = foreign ? 1 : scenario === 'cartão 6x' ? 6 : 12;
     await enrollment(page, !foreign);
+    let gatewayInstallments: number | undefined;
     let orders = 0;
     await page.route('**/api/backend/**', (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -582,7 +585,7 @@ for (const scenario of ['cartão', 'pix mensal', 'cartão mensal', 'exterior']) 
         expect(route.request().postDataJSON()).toMatchObject({
           student_class_id: 2,
           billing_option_code: monthly ? (pix ? 'MONTHLY_PIX' : 'MONTHLY_CARD') : 'UPFRONT_CREDIT_CARD',
-          ...(!monthly ? { installments: foreign ? 1 : 12 } : {}),
+          ...(!monthly ? { installments } : {}),
         });
         return route.fulfill({
           json: {
@@ -597,7 +600,9 @@ for (const scenario of ['cartão', 'pix mensal', 'cartão mensal', 'exterior']) 
       if (path.endsWith('/payment-status/'))
         return route.fulfill({ json: { is_paid: false, payment_status: 'pending' } });
       if (path.endsWith('/start-payment/')) {
-        expect(route.request().postDataJSON()).toMatchObject({ gateway_choice: gateway, accept_contract: true });
+        const payload = route.request().postDataJSON();
+        expect(payload).toMatchObject({ gateway_choice: gateway, accept_contract: true });
+        gatewayInstallments = payload.installments;
         return route.fulfill({ json: { checkout_url: 'https://gateway.example.test/' + gateway } });
       }
       return route.fallback();
@@ -610,12 +615,17 @@ for (const scenario of ['cartão', 'pix mensal', 'cartão mensal', 'exterior']) 
       await page.getByRole('button', { name: 'Entrar e continuar' }).click();
       await expect(page.getByRole('button', { name: /^Pix/ })).toHaveCount(0);
     } else await expect(page.getByLabel('Parcelas no cartão')).toHaveValue('12');
+    if (installments === 6) {
+      await page.getByLabel('Parcelas no cartão').selectOption('6');
+      await expect(page.locator('aside').getByText(/6x de R\$\s*200,00/)).toBeVisible();
+    }
     if (monthly) await page.getByRole('button', { name: 'Mensal', exact: true }).click();
     if (pix) await page.getByRole('button', { name: /^Pix/ }).click();
     expect(orders).toBe(0);
     await page.getByRole('button', { name: 'Criar pedido e continuar' }).click();
     await page.getByRole('button', { name: 'Seguir para o pagamento' }).click();
     await expect(page).toHaveURL('https://gateway.example.test/' + gateway);
+    if (!monthly && !foreign) expect(gatewayInstallments).toBe(installments);
     expect(orders).toBe(1);
   });
 }
@@ -664,3 +674,105 @@ test('matrículas atualiza o total com cupom', async ({ page }) => {
   await page.getByRole('button', { name: 'Aplicar', exact: true }).click();
   await expect(page.getByText(/Valor total:.*1\.100,00/)).toBeVisible();
 });
+
+test.describe('datas da turma', () => {
+  test.use({ timezoneId: 'America/Bahia' });
+  test('matrículas preserva dias do calendário em Salvador', async ({ page }) => {
+    await enrollment(page);
+    await page.route('**/hotsite/offers/1/', (route) =>
+      route.fulfill({
+        json: {
+          ...offer,
+          student_classes: [
+            { ...classes[0], start_date: '2027-01-11', finish_date: '2028-02-13T00:00:00Z' },
+            classes[1],
+          ],
+        },
+      }),
+    );
+    await page.getByRole('button', { name: 'Voltar para ofertas' }).click();
+    await page.getByRole('button', { name: /Plano anual teste/ }).click();
+    await expect(page.getByRole('button', { name: /09:00/ })).toContainText('11/01/2027 — 13/02/2028');
+    await expect(page.getByRole('button', { name: /11:00/ })).toContainText('01/01/2027 — 31/12/2027');
+  });
+});
+
+for (const scenario of [
+  'checkout',
+  'catálogo vazio',
+  'erro de catálogo',
+  'sem turmas',
+  'erro de horários',
+  'turma válida',
+  'recusa',
+]) {
+  test('Meta isolado — ' + scenario, async ({ page }) => {
+    // A spy replaces the pixel before hydration. catalog() blocks external requests.
+    await page.addInitScript(() => {
+      const events: string[] = [];
+      Object.assign(window, {
+        testMeta: events,
+        fbq: (action: string, name: string) => {
+          if (action === 'track' && name !== 'PageView') events.push(name);
+        },
+      });
+    });
+    const events = () => page.evaluate(() => (window as Window & { testMeta: string[] }).testMeta);
+    const landing = scenario !== 'checkout';
+    const expected = scenario === 'recusa' ? [] : ['InitiateCheckout'];
+    await catalog(page, {
+      landing,
+      beforeLanguage: async () => {
+        await page
+          .getByRole('button', { name: scenario === 'recusa' ? 'Recusar' : 'Aceitar', exact: true })
+          .click();
+        if (landing) await page.getByRole('link', { name: 'Quero me matricular' }).first().click();
+        expect(await events()).toEqual(landing ? [] : expected);
+        if (scenario === 'catálogo vazio' || scenario === 'erro de catálogo') {
+          await page.route('**/hotsite/offers/?*', (route) =>
+            scenario === 'catálogo vazio'
+              ? route.fulfill({ json: paginated([]) })
+              : route.fulfill({ status: 503, json: {} }),
+          );
+        }
+      },
+    });
+    if (!landing) {
+      await expect(offerCard(page)).toHaveCount(1);
+      expect(await events()).toEqual(expected);
+      return;
+    }
+    if (scenario === 'catálogo vazio' || scenario === 'erro de catálogo') {
+      await expect(
+        page.getByText(scenario === 'catálogo vazio' ? /Nenhuma oferta disponível/ : /Tentar novamente/),
+      ).toBeVisible();
+      expect(await events()).toEqual([]);
+      return;
+    }
+    const level = page.getByRole('button', { name: /Plano anual teste/ });
+    await expect(level).toBeVisible();
+    expect(await events()).toEqual([]);
+    if (scenario === 'sem turmas' || scenario === 'erro de horários') {
+      await page.route('**/hotsite/offers/1/', (route) =>
+        scenario === 'sem turmas'
+          ? route.fulfill({ json: { ...offer, student_classes: [] } })
+          : route.fulfill({ status: 503, json: {} }),
+      );
+    }
+    await level.click();
+    if (scenario === 'sem turmas' || scenario === 'erro de horários') {
+      await expect(
+        page.getByText(scenario === 'sem turmas' ? /Nenhuma turma disponível/ : /Tentar novamente/),
+      ).toBeVisible();
+    } else {
+      const slot = page.getByRole('button', { name: /09:00/ });
+      await expect(slot).toHaveAttribute('aria-pressed', 'false');
+      expect(await events()).toEqual(expected);
+      await slot.click();
+      await expect(page.locator('#checkout-login-email')).toBeVisible();
+      await page.getByRole('button', { name: /Voltar para seleção/ }).click();
+      await expect(slot).toHaveAttribute('aria-pressed', 'true');
+    }
+    expect(await events()).toEqual(expected);
+  });
+}
