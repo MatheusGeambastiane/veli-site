@@ -1,5 +1,6 @@
 "use client";
 
+import { EnrollmentIntro, EnrollmentFaq } from "./enrollment-intro";
 import Image from "next/image";
 import journey from "@/shared/styles/veli-journey.module.css";
 import { getPasswordLoginFailure } from "@/features/auth/password-login-error";
@@ -81,7 +82,7 @@ import type {
 import { trackAnalyticsEvent } from "@/shared/analytics/analytics";
 import { getOrderAttribution, trackMetaCheckoutStart } from "@/shared/analytics/meta-pixel";
 
-type CheckoutStep = "language" | "offer" | "selection" | "account" | "payment";
+type CheckoutStep = "language" | "offer" | "selection" | "account" | "review" | "payment";
 type ClassChoiceMode = "class" | "period";
 type AuthMode = "login" | "register";
 type AuthOrigin = "checkout" | "cart";
@@ -89,6 +90,7 @@ type PeriodValue = "morning" | "afternoon" | "night";
 type PaymentBillingType = "one_time" | "recurring" | "enrollment";
 
 type CheckoutExperienceProps = {
+  landing?: boolean;
   mode: "modal" | "page";
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -730,6 +732,7 @@ function Field({
 }
 
 export function CheckoutExperience({
+  landing = false,
   mode,
   open = false,
   onOpenChange,
@@ -787,7 +790,7 @@ export function CheckoutExperience({
     addressNumber: "",
     province: "",
     city: "",
-    state: "SP",
+    state: landing ? "" : "SP",
     country: "Brasil",
   });
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -833,6 +836,18 @@ export function CheckoutExperience({
   const [languagesReloadKey, setLanguagesReloadKey] = useState(0);
   const [offersReloadKey, setOffersReloadKey] = useState(0);
   const [offerDetailReloadKey, setOfferDetailReloadKey] = useState(0);
+  const enrollmentPanel = useRef<HTMLDivElement>(null);
+  const [international, setInternational] = useState(false);
+  const [profileStage, setProfileStage] = useState<"identity" | "address">("identity");
+  const [chosenInstallments, setChosenInstallments] = useState<number | null>(null);
+  const addressStage = googleProfileUser ? profileStage === "address" : authMode === "register" && registerStage === "address";
+  const enrollmentStep = step === "language" ? 1 : step === "offer" ? 2 : step === "selection" ? 3 : step === "account" ? (addressStage ? 5 : 4) : 6;
+  useEffect(() => {
+    if (landing && step !== "language") {
+      enrollmentPanel.current?.focus({ preventScroll: true });
+      enrollmentPanel.current?.scrollIntoView({ block: "start" });
+    }
+  }, [landing, step, enrollmentStep]);
 
   const shouldLoadLanguages = (mode === "page" || open) && !resumeOrderId;
 
@@ -869,7 +884,7 @@ export function CheckoutExperience({
     return offerBilling ?? getResumedBillingOption(orderResponse, paymentStatus);
   }, [offerDetail, orderResponse, paymentStatus, selectedBillingCode]);
   const activeCouponPreview =
-    couponPreview?.billing_option_code === selectedBillingCode
+    (!landing || couponPreview?.offer_id === offerDetail?.id) && couponPreview?.billing_option_code === selectedBillingCode
       ? couponPreview
       : null;
   const isSelectedCreditCard = isCreditCardOption(selectedBilling);
@@ -926,8 +941,8 @@ export function CheckoutExperience({
     };
   }, [authToken, orderResponse?.order_id, step, configRetry]);
   const activeBillingOptions = useMemo(
-    () => offerDetail?.billing_options.filter((option) => option.is_active) ?? [],
-    [offerDetail]
+    () => offerDetail?.billing_options.filter((option) => option.is_active && (!landing || !international || isCreditCardOption(option))) ?? [],
+    [offerDetail, landing, international]
   );
   const upfrontOptions = activeBillingOptions.filter(
     (option) => option.type === "one_time"
@@ -1014,23 +1029,24 @@ export function CheckoutExperience({
 
   useEffect(() => {
     if (mode === "page" || open) {
-      if (!resumeOrderId) trackMetaCheckoutStart();
+      if (landing && step === "language") return;
+      if (!resumeOrderId && (!landing || step === "selection")) trackMetaCheckoutStart();
       trackAnalyticsEvent({
         event_type: "checkout_step_viewed",
         metadata: {
-          step,
+          step: step === "review" ? "payment_review" : step,
           offer_id: selectedOfferSummary?.id,
           offer_name: selectedOfferSummary ? getCourseName(selectedOfferSummary) : undefined,
         },
       });
     }
-  }, [mode, open, resumeOrderId, selectedOfferSummary, step]);
+  }, [landing, mode, open, resumeOrderId, selectedOfferSummary, step]);
 
   useEffect(() => {
-    if (mode !== "page" && !open || resumeOrderId) return;
+    if ((landing && (step === "language" || step === "offer")) || mode !== "page" && !open || resumeOrderId) return;
     window.addEventListener("veli:marketing-consent", trackMetaCheckoutStart);
     return () => window.removeEventListener("veli:marketing-consent", trackMetaCheckoutStart);
-  }, [mode, open, resumeOrderId]);
+  }, [landing, step, mode, open, resumeOrderId]);
 
   useEffect(() => {
     if (isPaidStatus(paymentStatus)) {
@@ -1089,7 +1105,7 @@ export function CheckoutExperience({
   }, [resumeOrderId, resumeOrderReloadKey]);
 
   useEffect(() => {
-    if (resumeOrderId) return;
+    if (resumeOrderId || landing) return;
 
     let cancelled = false;
 
@@ -1177,7 +1193,7 @@ export function CheckoutExperience({
       cancelled = true;
       window.removeEventListener(checkoutCartActionEvent, handleCartAction);
     };
-  }, [mode, resumeOrderId]);
+  }, [landing, mode, resumeOrderId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1362,9 +1378,12 @@ export function CheckoutExperience({
           const matchingClass = response.data.student_classes.find((item) =>
             selectedOfferSummary?.student_classes.some((available) => available.id === item.id)
           );
-          setSelectedClassId(matchingClass?.id ?? null);
-          setPaymentBillingType(defaultBillingType);
-          setSelectedBillingCode(defaultBillingOption?.code ?? null);
+          setSelectedClassId(previous => landing
+            ? response.data.student_classes.some(c => c.id === previous && c.is_active !== false && !c.is_generic &&
+                selectedOfferSummary?.student_classes.some(item => item.id === c.id)) ? previous : null
+            : matchingClass?.id ?? null);
+          if (!landing) setPaymentBillingType(defaultBillingType);
+          if (!landing) setSelectedBillingCode(defaultBillingOption?.code ?? null);
           setSelectedRecurringCode(activeOptions.find((option) => option.type === "recurring" && option.billing_method === "credit_card")?.code
             ?? activeOptions.find((option) => option.type === "recurring")?.code ?? null);
         }
@@ -1384,7 +1403,7 @@ export function CheckoutExperience({
     return () => {
       cancelled = true;
     };
-  }, [offerDetailReloadKey, selectedOfferSummary, step]);
+  }, [landing, offerDetailReloadKey, selectedOfferSummary, step]);
 
   useEffect(() => {
     const awaitingCardAuthorization = isPaidStatus(paymentStatus)
@@ -1505,6 +1524,11 @@ export function CheckoutExperience({
     placementSelection.current = null;
     setPlacementNotice(null);
     setSelectedLanguage(language);
+    if (landing && selectedLanguage?.id === language.id) {
+      setStep("offer");
+      return;
+    }
+    if (landing) setSelectedClassId(null);
     setSelectedOfferSummary(null);
     setOfferDetail(null);
     setOffers([]);
@@ -1543,9 +1567,16 @@ export function CheckoutExperience({
     saveOfferToCart(offer);
     setSelectedOfferSummary(offer);
     setOfferDetail(null);
-    setSelectedClassId(null);
+    if (!landing || selectedOfferSummary?.id !== offer.id) setSelectedClassId(null);
     setSelectedPeriod(null);
-    setSelectedBillingCode(null);
+    if (landing) setFormError(null);
+    if (landing && selectedOfferSummary?.id !== offer.id) {
+      setCouponCode("");
+      setCouponPreview(null);
+      setCouponError(null);
+      setChosenInstallments(null);
+    }
+    if (!landing || selectedOfferSummary?.id !== offer.id) setSelectedBillingCode(null);
     setPaymentBillingType("one_time");
     setClassChoiceMode("class");
     setCardPaymentSubmitted(false);
@@ -1581,6 +1612,9 @@ export function CheckoutExperience({
       payload.preference_period = [selectedPeriod];
     }
 
+    if (landing && creditCardOption && selectedBilling.type === "one_time") {
+      payload.installments = summaryInstallments;
+    }
     if (!creditCardOption) {
       payload.installments = 1;
     }
@@ -1631,9 +1665,89 @@ export function CheckoutExperience({
     setStep("account");
   };
 
-  const createOrderAfterAuth = async (token?: string) => {
+  async function prepareReview() {
+    const { data: user } = await checkoutService.getCurrentUser();
+    if (!user.profile_completed || ![user.address, user.address_number, user.province, user.state, user.city, user.country].every(value => value?.trim())) {
+      setProfileStage("identity");
+      setGoogleProfileUser(user);
+      setStep("account");
+      return;
+    }
+    const foreign = !isBrazilCountry(user.country ?? "");
+    const options = offerDetail?.billing_options.filter(b => b.is_active && (!foreign || isCreditCardOption(b))) ?? [];
+    const choice = options.find(b => b.code === selectedBillingCode) ?? getDefaultBillingOption(options);
+    if (foreign !== international) setChosenInstallments(null);
+    setInternational(foreign);
+    setSelectedBillingCode(choice?.code ?? null);
+    setPaymentBillingType(choice?.type ?? "one_time");
+    setGoogleProfileUser(null);
+    setStep("review");
+  }
+
+  async function selectSchedule(id: number) {
+    setSelectedClassId(id);
+    setAuthNotice(null);
+    setFormError(null);
+    setAuthOrigin("checkout");
+    if (!hasAuthenticatedSession) {
+      setStep("account");
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      await prepareReview();
+    } catch (error) {
+      setFormError(getApiErrorMessage(error));
+      setStep("account");
+    } finally { setAuthLoading(false); }
+  }
+
+  async function confirmSelection() {
+    const payload = buildOrderPayload();
+    if (!payload?.student_class_id || !selectedClass || !selectedBilling || !offerDetail || authLoading) return;
+    setAuthLoading(true);
+    setFormError(null);
+    try {
+      const { data: current } = await checkoutService.getOffer(offerDetail.id);
+      const schedule = current.student_classes.find(c => c.id === selectedClass.id && c.is_active !== false && !c.is_generic);
+      if (!schedule || current.is_active === false || schedule.time !== selectedClass.time ||
+          schedule.start_date !== selectedClass.start_date || schedule.days_of_week.join() !== selectedClass.days_of_week.join()) {
+        setStep("selection");
+        setSelectedClassId(null);
+        setOfferDetail(null);
+        setFormError("A turma mudou ou ficou indisponível. Escolha um horário disponível.");
+        return;
+      }
+      const billing = current.billing_options.find(b => b.is_active && b.code === selectedBilling.code);
+      if (!billing || Number(billing.price) !== Number(selectedBilling.price) ||
+          billing.type !== selectedBilling.type || billing.billing_method !== selectedBilling.billing_method ||
+          billing.allowed_installments.join() !== selectedBilling.allowed_installments.join()) {
+        setOfferDetail(current);
+        setSelectedBillingCode(null);
+        setCouponPreview(null);
+        setChosenInstallments(null);
+        setFormError("As condições mudaram. Confira o preço e escolha novamente a forma de pagamento.");
+        return;
+      }
+      if (activeCouponPreview) {
+        const { data } = await checkoutService.validateCoupon(current.id, {
+          coupon_code: activeCouponPreview.coupon_code, billing_option_code: billing.code
+        });
+        if (data.amount_total !== activeCouponPreview.amount_total || data.installment_amount !== activeCouponPreview.installment_amount) {
+          setCouponPreview(data);
+          setFormError("O desconto mudou. Confira o novo total antes de continuar.");
+          return;
+        }
+      }
+      await createOrderAfterAuth(undefined, payload);
+    } catch (error) {
+      setFormError(getApiErrorMessage(error));
+    } finally { setAuthLoading(false); }
+  }
+
+  const createOrderAfterAuth = async (token?: string, confirmed?: HotsiteOrderPayload) => {
     const storedPayload =
-      orderPayload ??
+      confirmed ?? orderPayload ??
       (JSON.parse(
         sessionStorage.getItem(checkoutSessionKey) ?? "null"
       ) as HotsiteOrderPayload | null);
@@ -1729,7 +1843,8 @@ export function CheckoutExperience({
         return;
       }
 
-      await createOrderAfterAuth();
+      if (landing) await prepareReview();
+      else await createOrderAfterAuth();
     } catch (error) {
       // An order failure after login must never be treated as an unknown account.
       const failure = authenticated ? null : getPasswordLoginFailure(error);
@@ -1807,6 +1922,11 @@ export function CheckoutExperience({
   const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
+    if (landing && registerStage !== "address") return;
+    if (landing && ![registerForm.address,registerForm.addressNumber,registerForm.province,registerForm.city,registerForm.state].every(value => value.trim())) {
+      setFormError("Preencha o endereço completo. O CEP é opcional.");
+      return;
+    }
     setRegisterEmailTouched(true);
     setConfirmPasswordTouched(true);
 
@@ -1867,7 +1987,8 @@ export function CheckoutExperience({
         return;
       }
 
-      await createOrderAfterAuth();
+      if (landing) await prepareReview();
+      else await createOrderAfterAuth();
     } catch (error) {
       setFormError(getApiErrorMessage(error));
     } finally {
@@ -1892,7 +2013,7 @@ export function CheckoutExperience({
       setHasAuthenticatedSession(true);
       notifyAuthSessionChanged();
 
-      if (response.data.profile_completed !== true) {
+      if (!landing && response.data.profile_completed !== true) {
         setGoogleProfileUser(response.data);
         return;
       }
@@ -1903,7 +2024,8 @@ export function CheckoutExperience({
         return;
       }
 
-      await createOrderAfterAuth();
+      if (landing) await prepareReview();
+      else await createOrderAfterAuth();
     } catch (error) {
       setFormError(getApiErrorMessage(error));
     } finally {
@@ -1928,8 +2050,8 @@ export function CheckoutExperience({
         return;
       }
 
-      await createOrderAfterAuth();
-      setGoogleProfileUser(null);
+      if (landing) await prepareReview();
+      else { await createOrderAfterAuth(); setGoogleProfileUser(null); }
     } catch (error) {
       setFormError(getApiErrorMessage(error));
     } finally {
@@ -1949,7 +2071,7 @@ export function CheckoutExperience({
 
     try {
       const data = await checkoutService.lookupCep(cep);
-      setRegisterForm((current) => ({
+      setRegisterForm((current) => !isBrazilCountry(current.country) || current.zipCode !== registerForm.zipCode ? current : ({
         ...current,
         address: data.logradouro || current.address,
         province: data.bairro || current.province,
@@ -1957,7 +2079,7 @@ export function CheckoutExperience({
         state: data.uf || current.state,
       }));
     } catch (error) {
-      setFormError(getApiErrorMessage(error));
+      setFormError(landing ? "CEP não encontrado. Preencha o endereço manualmente." : getApiErrorMessage(error));
     } finally {
       setCepLoading(false);
     }
@@ -1982,10 +2104,13 @@ export function CheckoutExperience({
     && Number.isInteger(activeCouponPreview.installments) && activeCouponPreview.installments > 1
       ? activeCouponPreview.installments
       : null;
-  const summaryInstallments = recurringCouponInstallments
+  const maximumInstallments = landing && international ? 1 : recurringCouponInstallments
     ?? (!isEnrollment && selectedBilling && isCreditCardOption(selectedBilling) && selectedBilling.type === "one_time"
       ? Math.max(1, ...selectedBilling.allowed_installments.filter((count) => Number.isInteger(count) && count > 0 && count <= 12))
       : 1);
+  const terms = selectedBilling?.allowed_installments.filter(n => Number.isInteger(n) && n >= 1 && n <= 12) ?? [];
+  const summaryInstallments = landing && chosenInstallments && terms.includes(chosenInstallments)
+    && isSelectedCreditCard && selectedBilling?.type === "one_time" ? chosenInstallments : maximumInstallments;
   const summaryInstallmentAmount = recurringCouponInstallments && activeCouponPreview?.installment_amount
     ? activeCouponPreview.installment_amount
     : Number(summaryTotal) / summaryInstallments;
@@ -2006,7 +2131,7 @@ export function CheckoutExperience({
         ) : null}
         <p className={`${activeCouponPreview ? "mt-0.5" : "mt-4"} text-3xl font-semibold tracking-[-0.04em] text-foreground`}>
           {summaryInstallments > 1
-            ? `${recurringCouponInstallments ? "" : "Até "}${summaryInstallments}x de ${formatPrice(summaryInstallmentAmount)}`
+            ? `${recurringCouponInstallments ? "" : landing ? "" : "Até "}${summaryInstallments}x de ${formatPrice(summaryInstallmentAmount)}`
             : formatPrice(summaryTotal)}
         </p>
         {summaryInstallments > 1 ? (
@@ -2016,7 +2141,7 @@ export function CheckoutExperience({
         ) : null}
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
           {selectedBilling
-            ? isEnrollment ? "Primeira mensalidade paga agora" : getBillingDescription(selectedBilling)
+            ? landing && international && selectedBilling.type === "one_time" ? "Cartão internacional à vista" : isEnrollment ? "Primeira mensalidade paga agora" : getBillingDescription(selectedBilling)
             : "Escolha como prefere pagar"}
         </p>
         {isEnrollment && selectedRecurring ? (
@@ -2111,15 +2236,15 @@ export function CheckoutExperience({
       <Button
         type="button"
         className="h-12 w-full rounded-xl shadow-[0_10px_24px_rgba(0,100,224,0.2)]"
-        disabled={!canContinueToAccount || authLoading}
-        onClick={handleContinueToAccount}
+        disabled={(landing && couponLoading) || !canContinueToAccount || authLoading}
+        onClick={landing ? confirmSelection : handleContinueToAccount}
       >
         {authLoading ? (
           <Loader2 className="size-4 animate-spin" />
         ) : (
           <CreditCard className="size-4" />
         )}
-        Continuar
+        {landing ? "Criar pedido e continuar" : "Continuar"}
         <ArrowRight className="size-4" />
       </Button>
 
@@ -2182,7 +2307,7 @@ export function CheckoutExperience({
                 key={option.id}
                 type="button"
                 aria-pressed={selected}
-                onClick={() => setSelectedBillingCode(option.code)}
+                onClick={() => { setChosenInstallments(null); setSelectedBillingCode(option.code); }}
                 className={`rounded-xl border p-4 text-left transition ${
                   selected
                     ? "border-primary bg-accent shadow-sm"
@@ -2221,8 +2346,23 @@ export function CheckoutExperience({
       </div>
     ) : null;
 
+  const panelTitle = step === "language" ? "Qual idioma você quer aprender?"
+    : step === "offer" ? "Qual é o seu nível?"
+    : step === "selection" ? "Qual horário funciona para você?"
+    : step === "review" ? "Como prefere pagar?"
+    : step === "account" ? addressStage ? "Seu endereço" : "Identificação" : title;
+  const choiceClass = "flex items-center gap-4 rounded-2xl border border-border bg-white p-5 text-left font-bold text-foreground transition hover:border-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary aria-pressed:border-primary aria-pressed:bg-accent disabled:opacity-50";
+  const schedules = landing && offerDetail?.is_active !== false ? visibleClasses.filter(c =>
+    c.is_active !== false && !c.is_generic && selectedOfferSummary?.student_classes.some(item => item.id === c.id)
+  ) : [];
+
   const content = (
     <div
+      id={landing ? "turmas" : undefined}
+      tabIndex={landing ? -1 : undefined}
+      ref={enrollmentPanel}
+      role={landing ? "region" : undefined}
+      aria-label={landing ? panelTitle : undefined}
       className={
         mode === "page"
           ? "mx-auto w-full max-w-[1240px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8 lg:py-14"
@@ -2232,10 +2372,11 @@ export function CheckoutExperience({
       <section
         className={
           mode === "page"
-            ? "mx-auto max-w-6xl"
+            ? landing && enrollmentStep < 6 ? "mx-auto max-w-2xl" : "mx-auto max-w-6xl"
             : "bg-white"
         }
       >
+        {!landing && (
         <div className={`${journey.checkoutHeading} mb-8 grid gap-7 lg:grid-cols-[1fr_560px] lg:items-end`}>
           <div>
               <p className="text-xs font-semibold uppercase tracking-[0.22em] text-primary">
@@ -2303,10 +2444,37 @@ export function CheckoutExperience({
             </div>
           </div>
         </div>
+        )}
 
         <div className={`${journey.checkoutPanel} rounded-2xl border border-border bg-white p-5 sm:p-7 lg:p-8`}>
+          {landing && <div className="mb-6 space-y-4">
+            <div className="flex items-center justify-between font-bold text-sm text-primary">
+              <span aria-live="polite">Etapa {enrollmentStep} de 6</span>
+              {step === "offer" && <button type="button" onClick={() => setStep("language")}>Voltar ao idioma</button>}
+            </div>
+            <div className="h-1 rounded bg-accent"><div className="h-full rounded bg-primary" style={{width: enrollmentStep / 6 * 100 + "%"}} /></div>
+            <h2 className="text-3xl font-heading font-bold text-foreground">{panelTitle}</h2>
+            {step === "offer" && <p>{selectedLanguage?.name}</p>}
+            {step === "selection" && <p>{selectedOfferSummary?.name} · Horário de Brasília</p>}
+          </div>}
+          {landing && step === "language" && <div className="grid gap-3">
+            {languagesError ? <CheckoutError message={languagesError} onRetry={() => setLanguagesReloadKey(v => v + 1)} />
+             : languagesLoading ? <CheckoutLoading /> : languages.map(lang =>
+               <button type="button" key={lang.id} className={choiceClass} aria-pressed={lang.id === selectedLanguage?.id} onClick={() => handleLanguageSelect(lang)}>
+                 <Image src={/franc/i.test(lang.name) ? "/flags/fr.svg" : /ingl/i.test(lang.name) ? "/flags/us.svg" : lang.image || "/globe.svg"} width={36} height={24} alt="" unoptimized />
+                 {lang.name}
+               </button>)}
+            {!languagesError && !languagesLoading && !languages.length && <button onClick={() => setLanguagesReloadKey(v=>v+1)}>Consultar idiomas disponíveis</button>}
+          </div>}
+          {landing && step === "offer" && <div className="grid gap-3">
+            {offersError ? <CheckoutError message={offersError} onRetry={() => setOffersReloadKey(v => v + 1)} />
+             : offersLoading ? <CheckoutLoading /> : offers.length ? offers.map(offer =>
+                <button key={offer.id} type="button" className={choiceClass} aria-pressed={selectedOfferSummary?.id === offer.id} onClick={() => handleOfferSelect(offer)}>
+                  <span>{offer.name}<small className="block font-normal">{formatOfferLevels(offer)}</small></span>
+                </button>) : <p role="status">Nenhuma oferta disponível para este idioma.</p>}
+          </div>}
           {placementNotice ? <p role="status" className="mb-5 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm">{placementNotice}</p> : null}
-          {step === "language" ? (
+          {!landing && step === "language" ? (
             <div className="space-y-6">
               <p className="max-w-2xl text-base leading-7 text-muted-foreground">
                 Qual idioma você quer aprender? Depois mostramos os cursos e
@@ -2361,7 +2529,7 @@ export function CheckoutExperience({
             </div>
           ) : null}
 
-          {step === "offer" && selectedLanguage ? (
+          {!landing && step === "offer" && selectedLanguage ? (
             <div className="space-y-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <Button
@@ -2491,16 +2659,16 @@ export function CheckoutExperience({
             </div>
           ) : null}
 
-          {step === "selection" && selectedOfferSummary ? (
+          {(step === "selection" || step === "review") && selectedOfferSummary ? (
             <div className="space-y-6">
               <Button
                 type="button"
                 variant="outline"
                 className="h-10 rounded-full px-5"
-                onClick={() => setStep("offer")}
+                onClick={() => setStep(step === "review" ? "selection" : "offer")}
               >
                 <ArrowLeft className="size-4" />
-                Voltar para ofertas
+                {step === "review" ? "Alterar horário" : "Voltar para ofertas"}
               </Button>
 
               {offerDetailLoading ? <CheckoutLoading /> : null}
@@ -2514,9 +2682,23 @@ export function CheckoutExperience({
                 />
               ) : null}
 
-              {!offerDetailLoading && !offerDetailError && offerDetail ? (
+              {landing && step === "selection" && <>
+                {formError && <p role="alert">{formError}</p>}
+                {!offerDetailError && !offerDetailLoading && offerDetail && <div className="grid gap-3">
+                  {schedules.length ? schedules.map(c =>
+                    <button type="button" className={choiceClass} key={c.id} disabled={authLoading}
+                      aria-pressed={selectedClassId === c.id} onClick={() => selectSchedule(c.id)}>
+                      <span>{formatDays(c.days_of_week)} · {formatTime(c.time)}
+                        <small className="mt-1 block font-normal">{c.course.name} · {c.start_date} — {c.finish_date}</small>
+                        {c.teacher_full_name && <small className="block font-normal">Professor: {c.teacher_full_name}</small>}
+                      </span>
+                    </button>) : <p role="status">Nenhuma turma disponível. Volte e escolha outra oferta.</p>}
+                </div>}
+              </>}
+              {(!landing || step === "review") && !offerDetailLoading && !offerDetailError && offerDetail ? (
                 <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
                   <div className="space-y-9">
+                    {!landing && <>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
                         <h2 className="text-xl font-semibold tracking-[-0.025em] text-foreground">
@@ -2648,6 +2830,7 @@ export function CheckoutExperience({
                         })}
                       </div>
                     )}
+                    </>}
 
                     <div className="space-y-5">
                       {hasMultipleBillingTypes ? (
@@ -2655,6 +2838,7 @@ export function CheckoutExperience({
                           <button
                             type="button"
                             onClick={() => handleBillingTypeSelect("recurring")}
+                            aria-pressed={paymentBillingType === "recurring"}
                             className={`h-10 rounded-full px-5 text-sm font-semibold transition ${
                               paymentBillingType === "recurring"
                                 ? "bg-primary text-primary-foreground shadow-sm"
@@ -2666,17 +2850,19 @@ export function CheckoutExperience({
                           <button
                             type="button"
                             onClick={() => handleBillingTypeSelect("one_time")}
+                            aria-pressed={paymentBillingType === "one_time"}
                             className={`h-10 rounded-full px-5 text-sm font-semibold transition ${
                               paymentBillingType === "one_time"
                                 ? "bg-primary text-primary-foreground shadow-sm"
                                 : "text-muted-foreground hover:text-foreground"
                             }`}
                           >
-                            Único
+                            {landing ? "Total" : "Único"}
                           </button>
                         </div>
                       ) : null}
 
+                      {landing && !visibleBillingOptions.length && <p role="alert">Nenhuma forma de pagamento disponível para seu endereço e oferta.</p>}
                       {renderBillingOptions(
                         visibleBillingOptions,
                         isEnrollment ? "Como pagar a primeira mensalidade" : visibleBillingType === "recurring"
@@ -2686,6 +2872,12 @@ export function CheckoutExperience({
                           ? "A primeira mensalidade é cobrada no momento da contratação e, em seguida, é criada a recorrência para as próximas cobranças mensais."
                           : undefined
                       )}
+                      {landing && !international && selectedBilling?.type === "one_time" && isSelectedCreditCard && terms.length > 1 && <label className="grid gap-2 text-sm font-semibold">
+                        Parcelas no cartão
+                        <select className="rounded-xl border p-3" value={summaryInstallments} onChange={e => setChosenInstallments(Number(e.target.value))}>
+                          {terms.map(n => <option key={n} value={n}>{n}x de {formatPrice(Number(summaryTotal)/n)}</option>)}
+                        </select>
+                      </label>}
                       {isEnrollment ? (
                         <div className="space-y-3">
                           <h3 className="text-lg font-semibold">Como pagar as 11 mensalidades seguintes</h3>
@@ -2738,12 +2930,14 @@ export function CheckoutExperience({
 
               {googleProfileUser ? (
                 <ProfileCompletionForm
+                  optionalCep={landing}
+                  onStageChange={setProfileStage}
                   key={googleProfileUser.id ?? googleProfileUser.email}
                   user={googleProfileUser}
                   submitting={authLoading}
                   error={formError}
                   submitLabel={
-                    authOrigin === "cart"
+                    landing || authOrigin === "cart"
                       ? "Salvar perfil e continuar"
                       : undefined
                   }
@@ -2864,7 +3058,7 @@ export function CheckoutExperience({
                     {authLoading ? (
                       <Loader2 className="size-4 animate-spin" />
                     ) : null}
-                    {authOrigin === "cart"
+                    {landing || authOrigin === "cart"
                       ? "Entrar e continuar"
                       : "Entrar e criar pedido"}
                   </Button>
@@ -3262,16 +3456,16 @@ export function CheckoutExperience({
                         <CountrySelect id="checkout-register-country" placement="bottom" value={registerForm.country}
                           onChange={(country) => setRegisterForm((current) => ({
                             ...current, country, isBrazilResident: isBrazilCountry(country),
-                            state: isBrazilCountry(country) ? current.state || "SP" : "",
+                            state: isBrazilCountry(country) ? current.state || (landing ? "" : "SP") : "",
                             zipCode: isBrazilCountry(country) ? current.zipCode : "",
                           }))} />
                         <p className="text-xs text-muted-foreground">Busque pelo nome ou código do país e selecione na lista.</p>
                       </Field>
                     </div>
-                    <Field htmlFor="checkout-register-zipCode" label="CEP / Código Postal">
+                    <Field htmlFor="checkout-register-zipCode" label={landing ? "CEP / Código postal (opcional)" : "CEP / Código Postal"}>
                       <div className="relative">
                         <Input id="checkout-register-zipCode"
-                          required={isBrazilCountry(registerForm.country)}
+                          required={!landing && isBrazilCountry(registerForm.country)}
                           autoComplete="postal-code"
                           inputMode={isBrazilCountry(registerForm.country) ? "numeric" : "text"}
                           placeholder={isBrazilCountry(registerForm.country) ? "00000-000" : "Código postal (opcional)"}
@@ -3367,6 +3561,7 @@ export function CheckoutExperience({
                           }
                           className="h-11 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                         >
+                          {landing && <option value="" disabled>Selecione a UF</option>}
                           {stateOptions.map((state) => (
                             <option key={state} value={state}>{state}</option>
                           ))}
@@ -3391,12 +3586,12 @@ export function CheckoutExperience({
                     <Button
                       type="submit"
                       className="h-12 flex-1 rounded-xl"
-                      disabled={authLoading || cepLoading}
+                      disabled={authLoading || (!landing && cepLoading)}
                     >
                       {authLoading ? (
                         <Loader2 className="size-4 animate-spin" />
                       ) : null}
-                      {authOrigin === "cart"
+                      {landing || authOrigin === "cart"
                         ? "Criar conta e continuar"
                         : "Criar conta e ir ao pagamento"}
                     </Button>
@@ -3567,7 +3762,11 @@ export function CheckoutExperience({
                 ) : (
                   <CreditCardPaymentForm
                     key={selectedBilling.code}
-                    billingOption={enrollmentMethod ? { ...selectedBilling, allowed_installments: [1] } : selectedBilling}
+                    billingOption={enrollmentMethod
+                      ? { ...selectedBilling, allowed_installments: [1] }
+                      : landing && selectedBilling.type === "one_time"
+                        ? { ...selectedBilling, allowed_installments: [summaryInstallments] }
+                        : selectedBilling}
                     contractUrl={orderResponse.contract?.contract_file_url}
                     loading={cardPaymentLoading}
                     error={paymentError}
@@ -3728,6 +3927,14 @@ export function CheckoutExperience({
   );
 
   if (mode === "page") {
+    if (landing) return <>
+      <EnrollmentIntro onFrench={() => {
+        const french = languages.find(l => /franc/i.test(l.name));
+        if (french && step !== "payment" && !authLoading) handleLanguageSelect(french);
+      }} />
+      {content}
+      <EnrollmentFaq />
+    </>;
     return content;
   }
 
