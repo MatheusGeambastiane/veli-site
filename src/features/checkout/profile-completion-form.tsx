@@ -62,6 +62,8 @@ type ProfileForm = {
 };
 
 type ProfileCompletionFormProps = {
+  optionalCep?: boolean;
+  onStageChange?: (stage: "identity" | "address") => void;
   user: HotsiteAuthenticatedUser;
   submitting: boolean;
   error: string | null;
@@ -135,6 +137,8 @@ export function ProfileCompletionForm({
   user,
   submitting,
   error,
+  optionalCep = false,
+  onStageChange,
   submitLabel = "Salvar perfil e criar pedido",
   description = "Precisamos destes dados para concluir sua matrícula e criar o pedido.",
   onSubmit,
@@ -162,6 +166,7 @@ export function ProfileCompletionForm({
     }
 
     setStage("address");
+    onStageChange?.("address");
   };
 
   const handleCepBlur = async () => {
@@ -177,7 +182,7 @@ export function ProfileCompletionForm({
 
     try {
       const data = await checkoutService.lookupCep(cep);
-      setForm((current) => ({
+      setForm((current) => current.cep !== form.cep || !isBrazilCountry(current.country) ? current : ({
         ...current,
         address: data.logradouro || current.address,
         province: data.bairro || current.province,
@@ -193,6 +198,12 @@ export function ProfileCompletionForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (stage !== "address") return;
+    if (optionalCep && form.foreignWithoutCpf && form.isBrazilResident && !form.passport.trim()) {
+      setStage("identity");
+      onStageChange?.("identity");
+      return;
+    }
     if (!form.country.trim()) { setCountryError(true); return; }
     const cpf = form.cpf.replace(/\D/g, "");
     const phone = getLocalPhone(form.phone);
@@ -325,7 +336,7 @@ export function ProfileCompletionForm({
                   cpf: checked ? "" : current.cpf,
                   passport: "",
                   country: checked ? current.country : "Brasil",
-                  state: checked ? current.state : "SP",
+                  state: checked ? current.state : optionalCep ? "" : "SP",
                 }))
               }
             />
@@ -340,7 +351,7 @@ export function ProfileCompletionForm({
                     isBrazilResident: checked,
                     passport: checked ? current.passport : "",
                     cep: checked ? current.cep : "",
-                    state: checked ? current.state || "SP" : "",
+                    state: checked ? current.state || (optionalCep ? "" : "SP") : "",
                     country:
                       !checked && current.country === "Brasil"
                         ? ""
@@ -394,10 +405,10 @@ export function ProfileCompletionForm({
         </fieldset>
       ) : (
         <fieldset disabled={submitting} className="grid gap-4 sm:grid-cols-2">
-        <Field label="CEP / Código Postal">
+        <Field label={optionalCep ? "CEP / Código postal (opcional)" : "CEP / Código Postal"}>
           <div className="relative">
             <Input
-              required={isBrazilCountry(form.country)}
+              required={!optionalCep && isBrazilCountry(form.country)}
               inputMode={!isBrazilCountry(form.country) ? "text" : "numeric"}
               autoComplete="postal-code"
               maxLength={!isBrazilCountry(form.country) ? 20 : 9}
@@ -499,8 +510,8 @@ export function ProfileCompletionForm({
               setCountryError(false);
               setForm((current) => ({
                 ...current, country, isBrazilResident: isBrazilCountry(country),
-                state: isBrazilCountry(country) ? current.state : "",
-                cep: isBrazilCountry(country) ? current.cep : "",
+                state: optionalCep ? (country === current.country ? current.state : "") : isBrazilCountry(country) ? current.state : "",
+                cep: optionalCep ? (country === current.country ? current.cep : "") : isBrazilCountry(country) ? current.cep : "",
               }));
             }} />
           {countryError ? <p className="text-xs text-destructive">Selecione o país do endereço.</p> : null}
@@ -515,14 +526,14 @@ export function ProfileCompletionForm({
             variant="outline"
             className="h-12 rounded-xl sm:w-32"
             disabled={submitting}
-            onClick={() => setStage("identity")}
+            onClick={() => { setStage("identity"); onStageChange?.("identity"); }}
           >
             Voltar
           </Button>
           <Button
             type="submit"
             className="h-12 flex-1 rounded-xl"
-            disabled={submitting || cepLoading}
+            disabled={submitting || (!optionalCep && cepLoading)}
           >
             {submitting ? <Loader2 className="size-4 animate-spin" /> : null}
             {submitLabel}
