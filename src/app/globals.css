@@ -49,6 +49,10 @@
 }
 
 :root {
+  --font-fraunces: "Fraunces Variable", Georgia, serif;
+  --font-poppins: "Poppins", Arial, sans-serif;
+  --font-veli-heading: "Fira Sans";
+  --font-veli-body: "Noto Sans Variable";
   --background: #f9fbff;
   --foreground: #111112;
   --card: #ffffff;

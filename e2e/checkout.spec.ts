@@ -501,3 +501,30 @@ for (const scenario of [
     expect(selectedGateways).toEqual([scenario.gateway]);
   });
 }
+
+test('checkout carrega as fontes locais e exibe o título de turma', async ({ page }) => {
+  const externalFonts: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com' ||
+        (request.resourceType() === 'font' && url.hostname !== '127.0.0.1')) {
+      externalFonts.push(url.hostname);
+    }
+  });
+
+  // catalog bloqueia tráfego externo, simula a API e entra pelo /checkout.
+  await catalog(page);
+  await offerCard(page).click();
+  const title = page.getByRole('heading', { name: 'Escolha a turma', exact: true });
+  await expect(title).toBeVisible();
+  await expect(title).toHaveCSS('font-family', /Fira Sans/);
+  const loaded = await page.evaluate(async () => {
+    const fonts = ['Fira Sans', 'Noto Sans Variable', 'Poppins', 'Fraunces Variable'];
+    return Promise.all(fonts.map(async family => {
+      const faces = await document.fonts.load(`600 20px "${family}"`, 'Inglês e francês');
+      return faces.length > 0 && faces.every(face => face.status === 'loaded');
+    }));
+  });
+  expect(loaded).toEqual([true, true, true, true]);
+  expect(externalFonts).toEqual([]);
+});
